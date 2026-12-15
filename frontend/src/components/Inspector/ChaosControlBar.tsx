@@ -1,6 +1,6 @@
 "use client";
 
-import { Play, ShieldCheck, Wrench } from "@phosphor-icons/react";
+import { Play, ShieldCheck, Wrench, X } from "@phosphor-icons/react";
 import { SCENARIO_OPTIONS } from "@/lib/nodeCatalog";
 import { useArchitectStore } from "@/store/useArchitectStore";
 import type { ScenarioType } from "@/types/chaos";
@@ -12,6 +12,7 @@ interface ChaosControlBarProps {
 export function ChaosControlBar({ onRunChaos }: ChaosControlBarProps) {
   const scenario = useArchitectStore((s) => s.scenario);
   const baseRps = useArchitectStore((s) => s.baseRps);
+  const targetNodeId = useArchitectStore((s) => s.targetNodeId);
   const isStreaming = useArchitectStore((s) => s.isStreaming);
   const currentStage = useArchitectStore((s) => s.currentStage);
   const patches = useArchitectStore((s) => s.patches);
@@ -20,6 +21,7 @@ export function ChaosControlBar({ onRunChaos }: ChaosControlBarProps) {
 
   const setScenario = useArchitectStore((s) => s.setScenario);
   const setBaseRps = useArchitectStore((s) => s.setBaseRps);
+  const setTargetNodeId = useArchitectStore((s) => s.setTargetNodeId);
   const applyAllPatches = useArchitectStore((s) => s.applyAllPatches);
 
   const pendingPatchCount = patches.filter(
@@ -53,7 +55,7 @@ export function ChaosControlBar({ onRunChaos }: ChaosControlBarProps) {
 
         <div className="h-8 w-px bg-[var(--border-hairline)] hidden sm:block" />
 
-        <div className="flex flex-col min-w-[165px]">
+        <div className="flex flex-col min-w-[155px]">
           <div className="flex items-center justify-between mb-1">
             <label
               htmlFor="base-rps-slider"
@@ -77,9 +79,24 @@ export function ChaosControlBar({ onRunChaos }: ChaosControlBarProps) {
             className="w-full accent-[var(--text-primary)] cursor-pointer h-1.5"
           />
         </div>
+
+        {targetNodeId && (
+          <div className="flex items-center gap-1.5 h-7 px-2 rounded-[5px] border border-[var(--pastel-yellow-border)] bg-[var(--pastel-yellow-bg)] text-[var(--pastel-yellow-fg)] font-mono text-[10.5px]">
+            <span>Kill: {targetNodeId}</span>
+            <button
+              type="button"
+              disabled={isStreaming}
+              onClick={() => setTargetNodeId(null)}
+              aria-label="Clear fault target node"
+              className="hover:opacity-75 cursor-pointer"
+            >
+              <X size={11} weight="bold" />
+            </button>
+          </div>
+        )}
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {pendingPatchCount > 0 && (
           <button
             type="button"

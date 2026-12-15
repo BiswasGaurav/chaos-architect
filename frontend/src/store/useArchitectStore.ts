@@ -83,7 +83,8 @@ function syncMetricsIntoFlow(
   nodes: ArchitectNode[],
   edges: ArchitectEdge[],
   tick: SimulationTick | null,
-  highlightedIds: string[] = []
+  highlightedIds: string[] = [],
+  targetNodeId: string | null = null
 ): { nodes: ArchitectNode[]; edges: ArchitectEdge[] } {
   const highlightSet = new Set(highlightedIds);
   return {
@@ -93,6 +94,7 @@ function syncMetricsIntoFlow(
         ...node.data,
         metric: tick?.metrics?.[node.id],
         highlighted: highlightSet.has(node.id),
+        isFaultTarget: targetNodeId === node.id,
       },
     })),
     edges: edges.map((edge) => ({
@@ -125,6 +127,7 @@ export interface ArchitectState {
 
   scenario: ScenarioType;
   baseRps: number;
+  targetNodeId: string | null;
   simulationId: string | null;
   isStreaming: boolean;
   currentStage: string | null;
@@ -153,6 +156,7 @@ export interface ArchitectState {
   setComposeYaml: (yaml: string | null) => void;
   setScenario: (scenario: ScenarioType) => void;
   setBaseRps: (rps: number) => void;
+  setTargetNodeId: (nodeId: string | null) => void;
 
   loadGraph: (
     graph: ArchitectureGraph,
@@ -222,6 +226,7 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
 
   scenario: "traffic_spike",
   baseRps: 200,
+  targetNodeId: null,
   simulationId: null,
   isStreaming: false,
   currentStage: null,
@@ -250,6 +255,23 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
   setComposeYaml: (composeYaml) => set({ composeYaml }),
   setScenario: (scenario) => set({ scenario }),
   setBaseRps: (baseRps) => set({ baseRps }),
+  setTargetNodeId: (targetNodeId) =>
+    set((state) => {
+      const activeTick =
+        state.activeTickIndex >= 0 ? state.ticks[state.activeTickIndex] ?? null : null;
+      const synced = syncMetricsIntoFlow(
+        state.nodes,
+        state.edges,
+        activeTick,
+        state.highlightedNodeIds,
+        targetNodeId
+      );
+      return {
+        targetNodeId,
+        nodes: synced.nodes,
+        edges: synced.edges,
+      };
+    }),
 
   loadGraph: (graph, options) => {
     set((state) => ({
@@ -258,6 +280,7 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
       projectId: options?.projectId !== undefined ? options.projectId : null,
       composeYaml: options?.composeYaml !== undefined ? options.composeYaml : state.composeYaml,
       scenario: options?.scenario ?? state.scenario,
+      targetNodeId: null,
       nodes: toFlowNodes(graph.nodes),
       edges: toFlowEdges(graph.edges),
       selectedNodeId: null,
@@ -305,14 +328,34 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
   },
 
   onNodesChange: (changes) =>
-    set((state) => ({
-      nodes: changes.applyTo(state.nodes),
-    })),
+    set((state) => {
+      const nextNodes = changes.applyTo(state.nodes);
+      const nextIds = new Set(nextNodes.map((n) => n.id));
+      return {
+        nodes: nextNodes,
+        selectedNodeId:
+          state.selectedNodeId && nextIds.has(state.selectedNodeId)
+            ? state.selectedNodeId
+            : null,
+        targetNodeId:
+          state.targetNodeId && nextIds.has(state.targetNodeId)
+            ? state.targetNodeId
+            : null,
+      };
+    }),
 
   onEdgesChange: (changes) =>
-    set((state) => ({
-      edges: changes.applyTo(state.edges),
-    })),
+    set((state) => {
+      const nextEdges = changes.applyTo(state.edges);
+      const nextIds = new Set(nextEdges.map((e) => e.id));
+      return {
+        edges: nextEdges,
+        selectedEdgeId:
+          state.selectedEdgeId && nextIds.has(state.selectedEdgeId)
+            ? state.selectedEdgeId
+            : null,
+      };
+    }),
 
   onConnect: (connection) => {
     if (!connection.source || !connection.target || connection.source === connection.target) {
@@ -359,7 +402,13 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
     set((state) => {
       const activeTick =
         state.activeTickIndex >= 0 ? state.ticks[state.activeTickIndex] ?? null : null;
-      const synced = syncMetricsIntoFlow(state.nodes, state.edges, activeTick, nodeIds);
+      const synced = syncMetricsIntoFlow(
+        state.nodes,
+        state.edges,
+        activeTick,
+        nodeIds,
+        state.targetNodeId
+      );
       return {
         highlightedNodeIds: nodeIds,
         nodes: synced.nodes,
@@ -447,6 +496,7 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
           nodes: state.nodes.filter((n) => n.id !== target),
           edges: state.edges.filter((e) => e.source !== target && e.target !== target),
           selectedNodeId: null,
+          targetNodeId: state.targetNodeId === target ? null : state.targetNodeId,
         };
       }
       if (state.selectedEdgeId) {
@@ -461,7 +511,13 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
 
   beginSimulation: (simulationId) =>
     set((state) => {
-      const cleared = syncMetricsIntoFlow(state.nodes, state.edges, null, []);
+      const cleared = syncMetricsIntoFlow(
+        state.nodes,
+        state.edges,
+        null,
+        [],
+        state.targetNodeId
+      );
       return {
         simulationId,
         isStreaming: true,
@@ -500,7 +556,8 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
         state.nodes,
         state.edges,
         tick,
-        state.highlightedNodeIds
+        state.highlightedNodeIds,
+        state.targetNodeId
       );
       return {
         ticks: nextTicks,
@@ -532,7 +589,13 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
 
   resetSimulationOutputs: () =>
     set((state) => {
-      const cleared = syncMetricsIntoFlow(state.nodes, state.edges, null, []);
+      const cleared = syncMetricsIntoFlow(
+        state.nodes,
+        state.edges,
+        null,
+        [],
+        state.targetNodeId
+      );
       return {
         simulationId: null,
         isStreaming: false,
@@ -561,7 +624,8 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
         state.nodes,
         state.edges,
         tick,
-        state.highlightedNodeIds
+        state.highlightedNodeIds,
+        state.targetNodeId
       );
       return {
         activeTickIndex: clamped,
@@ -579,8 +643,32 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
       let nextEdges = [...state.edges];
 
       if (patch.action === "set_edge_timeout") {
-        nextEdges = nextEdges.map((edge) =>
-          edge.id === patch.target_id
+        const exactMatch = nextEdges.some((e) => e.id === patch.target_id);
+        const [origSrc, origDst] = patch.target_id.includes("->")
+          ? patch.target_id.split("->")
+          : [null, null];
+        // If insert_node_before already split origSrc->origDst via an inserted node, apply timeout to both segments
+        const bridgedNodes =
+          !exactMatch && origSrc && origDst
+            ? new Set(
+                nextEdges
+                  .filter((e) => e.source === origSrc)
+                  .map((e) => e.target)
+                  .filter((mid) =>
+                    nextEdges.some((e2) => e2.source === mid && e2.target === origDst)
+                  )
+              )
+            : new Set<string>();
+
+        nextEdges = nextEdges.map((edge) => {
+          const matchesDirect = edge.id === patch.target_id;
+          const matchesBridge =
+            !exactMatch &&
+            origSrc &&
+            origDst &&
+            ((edge.source === origSrc && bridgedNodes.has(edge.target)) ||
+              (bridgedNodes.has(edge.source) && edge.target === origDst));
+          return matchesDirect || matchesBridge
             ? {
                 ...edge,
                 data: {
@@ -590,8 +678,8 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
                   traffic_multiplier: edge.data?.traffic_multiplier ?? 1,
                 },
               }
-            : edge
-        );
+            : edge;
+        });
       } else if (patch.action === "increase_replicas") {
         nextNodes = nextNodes.map((node) =>
           node.id === patch.target_id

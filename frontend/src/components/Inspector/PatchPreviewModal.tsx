@@ -109,9 +109,13 @@ export function PatchPreviewModal({
       : reportMarkdown;
 
   async function handleCopy() {
-    await navigator.clipboard.writeText(activeText);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1800);
+    try {
+      await navigator.clipboard.writeText(activeText);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setError("Clipboard access denied by browser.");
+    }
   }
 
   function handleDownload() {
@@ -134,6 +138,9 @@ export function PatchPreviewModal({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Export Hardened Compose and Pre-Mortem Report"
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       style={{ background: "var(--modal-backdrop)" }}
       onClick={onClose}

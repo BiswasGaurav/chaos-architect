@@ -140,6 +140,11 @@ function ServiceNodeInner({ data, selected }: NodeProps<ArchitectNode>) {
               RATE LIMIT
             </span>
           )}
+          {data.isFaultTarget && (
+            <span className="rounded-full px-1.5 py-[1px] font-mono text-[9px] uppercase tracking-[0.05em] bg-[var(--pastel-yellow-bg)] text-[var(--pastel-yellow-fg)]">
+              FAULT TARGET
+            </span>
+          )}
           {metric?.reason && (
             <span
               className="text-[10px] truncate max-w-[185px]"

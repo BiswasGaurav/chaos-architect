@@ -117,7 +117,11 @@ def analyze_structure(graph: ArchitectureGraph) -> list[Finding]:
         spof_candidates = {
             nid
             for nid in reachable
-            if (nid in cut_vertices) or (nid in node_map and node_map[nid].kind == "database")
+            if (nid in cut_vertices)
+            or (
+                nid in node_map
+                and node_map[nid].kind in ("database", "api_service", "load_balancer")
+            )
         }
         for node_id in sorted(spof_candidates):
             node = node_map.get(node_id)

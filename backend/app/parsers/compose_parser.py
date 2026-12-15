@@ -71,6 +71,22 @@ def _default_config_for_kind(kind: NodeKind, is_public: bool, replicas: int = 1)
     )
 
 
+def _extract_env_dict(env_raw: Any) -> dict[str, str]:
+    parsed: dict[str, str] = {}
+    if isinstance(env_raw, dict):
+        for k, v in env_raw.items():
+            parsed[str(k).upper()] = str(v) if v is not None else ""
+    elif isinstance(env_raw, list):
+        for item in env_raw:
+            raw = str(item)
+            if "=" in raw:
+                k, v = raw.split("=", 1)
+                parsed[k.strip().upper()] = v.strip()
+            else:
+                parsed[raw.strip().upper()] = ""
+    return parsed
+
+
 def _extract_env_text(env_raw: Any) -> str:
     if isinstance(env_raw, dict):
         return " ".join(f"{k}={v}" for k, v in env_raw.items()).lower()
@@ -81,10 +97,12 @@ def _extract_env_text(env_raw: Any) -> str:
 
 def _extract_replicas(svc_cfg: dict[str, Any]) -> int:
     deploy = svc_cfg.get("deploy")
-    if isinstance(deploy, dict) and isinstance(deploy.get("replicas"), int):
-        return max(1, deploy["replicas"])
+    if isinstance(deploy, dict):
+        rep = deploy.get("replicas")
+        if isinstance(rep, int) and not isinstance(rep, bool):
+            return max(1, rep)
     scale = svc_cfg.get("scale")
-    if isinstance(scale, int):
+    if isinstance(scale, int) and not isinstance(scale, bool):
         return max(1, scale)
     return 1
 
@@ -145,6 +163,7 @@ def parse_compose_to_graph(yaml_text: str, name: str | None = None) -> Architect
     edges: list[ArchEdge] = []
     seen_nodes: set[str] = {"internet"}
     ai_consumers: list[str] = []
+    env_maps: dict[str, dict[str, str]] = {}
 
     for svc_name, raw_cfg in services.items():
         svc_cfg = raw_cfg if isinstance(raw_cfg, dict) else {}
@@ -153,14 +172,20 @@ def parse_compose_to_graph(yaml_text: str, name: str | None = None) -> Architect
         is_public = bool(ports)
         kind = infer_node_kind(svc_name, image)
         replicas = _extract_replicas(svc_cfg)
-        env_text = _extract_env_text(svc_cfg.get("environment"))
+        env_raw = svc_cfg.get("environment")
+        env_text = _extract_env_text(env_raw)
+        env_dict = _extract_env_dict(env_raw)
+        env_maps[svc_name] = env_dict
 
         config = _default_config_for_kind(kind, is_public=is_public, replicas=replicas)
-        if "timeout" in env_text:
-            config = config.model_copy()
-
-        if "auth_required=false" in env_text or "disable_auth=true" in env_text:
+        if env_dict.get("AUTH_REQUIRED", "").lower() == "false" or env_dict.get("DISABLE_AUTH", "").lower() == "true":
             config.has_auth = False
+        if "RATE_LIMIT_RPS" in env_dict:
+            config.has_rate_limit = True
+            try:
+                config.max_rps = max(1, int(env_dict["RATE_LIMIT_RPS"]))
+            except ValueError:
+                pass
 
         nodes.append(
             ArchNode(
@@ -173,12 +198,17 @@ def parse_compose_to_graph(yaml_text: str, name: str | None = None) -> Architect
         seen_nodes.add(svc_name)
 
         if is_public:
+            public_edge_kind = "sync_http"
+            if kind == "database":
+                public_edge_kind = "db_query"
+            elif kind == "cache":
+                public_edge_kind = "cache_lookup"
             edges.append(
                 ArchEdge(
                     id=f"internet->{svc_name}",
                     source="internet",
                     target=svc_name,
-                    kind="sync_http",
+                    kind=public_edge_kind,
                     timeout_ms=None,
                 )
             )
@@ -186,10 +216,22 @@ def parse_compose_to_graph(yaml_text: str, name: str | None = None) -> Architect
         if kind == "api_service" and any(token in env_text for token in ("openai", "anthropic", "llm", "gemini")):
             ai_consumers.append(svc_name)
 
+    def _timeout_from_env(source: str, target: str) -> int | None:
+        key = f"{target.upper().replace('-', '_')}_TIMEOUT_MS"
+        raw_val = env_maps.get(source, {}).get(key)
+        if raw_val and raw_val.isdigit():
+            return max(50, int(raw_val))
+        return None
+
     for svc_name, raw_cfg in services.items():
         svc_cfg = raw_cfg if isinstance(raw_cfg, dict) else {}
         depends_on = svc_cfg.get("depends_on") or []
-        dep_names = list(depends_on.keys()) if isinstance(depends_on, dict) else list(depends_on)
+        if isinstance(depends_on, dict):
+            dep_names = list(depends_on.keys())
+        elif isinstance(depends_on, list):
+            dep_names = [str(d) for d in depends_on]
+        else:
+            dep_names = []
         for dep in dep_names:
             if dep in services:
                 dep_kind = infer_node_kind(dep, str((services[dep] or {}).get("image", "")))
@@ -207,7 +249,7 @@ def parse_compose_to_graph(yaml_text: str, name: str | None = None) -> Architect
                         source=svc_name,
                         target=dep,
                         kind=edge_kind,
-                        timeout_ms=None,
+                        timeout_ms=_timeout_from_env(svc_name, dep),
                     )
                 )
 
@@ -227,7 +269,7 @@ def parse_compose_to_graph(yaml_text: str, name: str | None = None) -> Architect
                     source=caller,
                     target="openai-llm",
                     kind="sync_http",
-                    timeout_ms=None,
+                    timeout_ms=_timeout_from_env(caller, "openai-llm"),
                 )
             )
 

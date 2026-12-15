@@ -91,3 +91,29 @@ services:
     assert "replicas: 3" in exported.hardened_yaml
     assert "--- docker-compose.before.yml" in exported.unified_diff
     assert len(exported.changes_summary) >= 2
+
+
+def test_parse_compose_extracts_timeout_env_and_public_db_edge():
+    yaml_text = """
+services:
+  api:
+    image: python:3.14-slim
+    ports:
+      - "8000:8000"
+    environment:
+      DB_TIMEOUT_MS: "4500"
+      RATE_LIMIT_RPS: "250"
+    depends_on: invalid-scalar-ignored
+  db:
+    image: postgres:16
+    ports:
+      - "5432:5432"
+"""
+    graph = parse_compose_to_graph(yaml_text)
+    node_map = {n.id: n for n in graph.nodes}
+    edge_map = {e.id: e for e in graph.edges}
+
+    assert node_map["api"].config.has_rate_limit is True
+    assert node_map["api"].config.max_rps == 250
+    assert edge_map["internet->db"].kind == "db_query"
+

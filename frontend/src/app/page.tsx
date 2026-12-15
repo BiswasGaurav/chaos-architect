@@ -25,6 +25,8 @@ import {
 } from "@/lib/api";
 import { useArchitectStore, type ThemeMode } from "@/store/useArchitectStore";
 
+type MobilePane = "palette" | "canvas" | "inspector";
+
 const THEME_OPTIONS: { id: ThemeMode; label: string }[] = [
   { id: "light", label: "Light" },
   { id: "beige", label: "Beige" },
@@ -46,7 +48,8 @@ export default function ChaosArchitectPage() {
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [exportMode, setExportMode] = useState<"compose" | "report">("compose");
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
-  const [apiOnline, setApiOnline] = useState<boolean | null>(null);
+  const [apiStatus, setApiStatus] = useState<"connecting" | "online" | "offline">("connecting");
+  const [mobilePane, setMobilePane] = useState<MobilePane>("canvas");
 
   const theme = useArchitectStore((s) => s.theme);
   const setTheme = useArchitectStore((s) => s.setTheme);
@@ -60,6 +63,7 @@ export default function ChaosArchitectPage() {
   const resilienceScore = useArchitectStore((s) => s.resilienceScore);
   const scenario = useArchitectStore((s) => s.scenario);
   const baseRps = useArchitectStore((s) => s.baseRps);
+  const targetNodeId = useArchitectStore((s) => s.targetNodeId);
   const ticks = useArchitectStore((s) => s.ticks);
   const isPlayingTimeline = useArchitectStore((s) => s.isPlayingTimeline);
 
@@ -98,45 +102,61 @@ export default function ChaosArchitectPage() {
       setSavedProjects(projects);
       setRecentSimulations(sims);
     } catch {
-      // Backend might be booting; handled via apiOnline banner
+      // Handled via apiStatus banner
     }
   }, [setSavedProjects, setRecentSimulations]);
 
+  const bootstrapBackend = useCallback(async (): Promise<boolean> => {
+    try {
+      const [loadedTemplates, projects, sims] = await Promise.all([
+        fetchTemplates(),
+        fetchProjects(),
+        fetchRecentSimulations(),
+      ]);
+      setApiStatus("online");
+      setTemplates(loadedTemplates);
+      setSavedProjects(projects);
+      setRecentSimulations(sims);
+
+      if (
+        useArchitectStore.getState().nodes.length === 0 &&
+        loadedTemplates.length > 0
+      ) {
+        const starter = loadedTemplates[0];
+        loadGraph(starter.graph, {
+          projectId: null,
+          composeYaml: starter.compose_yaml,
+          scenario: starter.recommended_scenario,
+        });
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }, [loadGraph, setRecentSimulations, setSavedProjects, setTemplates]);
+
   useEffect(() => {
     let active = true;
-    async function bootstrap() {
-      try {
-        const [loadedTemplates, projects, sims] = await Promise.all([
-          fetchTemplates(),
-          fetchProjects(),
-          fetchRecentSimulations(),
-        ]);
-        if (!active) return;
-        setApiOnline(true);
-        setTemplates(loadedTemplates);
-        setSavedProjects(projects);
-        setRecentSimulations(sims);
+    let timerId: number | undefined;
 
-        if (
-          useArchitectStore.getState().nodes.length === 0 &&
-          loadedTemplates.length > 0
-        ) {
-          const starter = loadedTemplates[0];
-          loadGraph(starter.graph, {
-            projectId: null,
-            composeYaml: starter.compose_yaml,
-            scenario: starter.recommended_scenario,
-          });
-        }
-      } catch {
-        if (active) setApiOnline(false);
+    async function initWithRetry(attempt: number) {
+      const ok = await bootstrapBackend();
+      if (!active || ok) return;
+      if (attempt < 2) {
+        timerId = window.setTimeout(() => {
+          if (active) void initWithRetry(attempt + 1);
+        }, (attempt + 1) * 2500);
+      } else {
+        setApiStatus("offline");
       }
     }
-    void bootstrap();
+
+    void initWithRetry(0);
     return () => {
       active = false;
+      if (timerId !== undefined) window.clearTimeout(timerId);
     };
-  }, [loadGraph, setRecentSimulations, setSavedProjects, setTemplates]);
+  }, [bootstrapBackend]);
 
   useEffect(() => {
     if (resilienceScore !== null && !isStreaming) {
@@ -152,9 +172,10 @@ export default function ChaosArchitectPage() {
         graph,
         scenario,
         base_rps: baseRps,
+        target_node_id: targetNodeId,
         project_id: projectId,
       });
-      setApiOnline(true);
+      setApiStatus("online");
       beginSimulation(res.simulation_id);
     } catch (err) {
       setStreamError(
@@ -168,6 +189,7 @@ export default function ChaosArchitectPage() {
     toArchitectureGraph,
     scenario,
     baseRps,
+    targetNodeId,
     projectId,
     beginSimulation,
     setStreamError,
@@ -252,8 +274,8 @@ export default function ChaosArchitectPage() {
       />
 
       {/* Top Editorial Header */}
-      <header className="h-[54px] shrink-0 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] px-4 flex items-center justify-between gap-4 z-10">
-        <div className="flex items-center gap-3.5 min-w-0">
+      <header className="min-h-[54px] shrink-0 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] px-4 py-2 flex flex-wrap items-center justify-between gap-3 z-10">
+        <div className="flex flex-wrap items-center gap-3 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
             <div
               className="w-7 h-7 rounded-[6px] flex items-center justify-center"
@@ -269,14 +291,14 @@ export default function ChaosArchitectPage() {
             </span>
           </div>
 
-          <div className="h-4 w-px bg-[var(--border-hairline)]" />
+          <div className="h-4 w-px bg-[var(--border-hairline)] hidden sm:block" />
 
           <input
             type="text"
             value={graphName}
             onChange={(e) => setGraphName(e.target.value)}
             aria-label="Architecture Name"
-            className="h-7 px-2 rounded-[5px] border border-transparent hover:border-[var(--border-hairline)] focus:border-[var(--text-primary)] focus:bg-[var(--bg-canvas)] bg-transparent text-[13px] font-medium text-[var(--text-primary)] focus:outline-none min-w-[150px] max-w-[220px]"
+            className="h-7 px-2 rounded-[5px] border border-transparent hover:border-[var(--border-hairline)] focus:border-[var(--text-primary)] focus:bg-[var(--bg-canvas)] bg-transparent text-[13px] font-medium text-[var(--text-primary)] focus:outline-none min-w-[130px] max-w-[210px]"
           />
 
           {templates.length > 0 && (
@@ -307,11 +329,26 @@ export default function ChaosArchitectPage() {
           )}
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
-          {apiOnline === false && (
-            <span className="rounded-full px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.05em] bg-[var(--pastel-red-bg)] text-[var(--pastel-red-fg)]">
-              Backend Offline
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {apiStatus === "connecting" && (
+            <span className="rounded-full px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.05em] bg-[var(--pastel-yellow-bg)] text-[var(--pastel-yellow-fg)]">
+              Waking Engine...
             </span>
+          )}
+
+          {apiStatus === "offline" && (
+            <button
+              type="button"
+              onClick={() => {
+                setApiStatus("connecting");
+                void bootstrapBackend().then((ok) => {
+                  if (!ok) setApiStatus("offline");
+                });
+              }}
+              className="rounded-full px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.05em] bg-[var(--pastel-red-bg)] text-[var(--pastel-red-fg)] hover:opacity-85 cursor-pointer"
+            >
+              Backend Offline · Retry
+            </button>
           )}
 
           {resilienceScore !== null && (
@@ -385,11 +422,48 @@ export default function ChaosArchitectPage() {
         </div>
       </header>
 
+      {/* Responsive Pane Switcher on Tablet/Mobile (< lg) */}
+      <nav
+        aria-label="Workbench panes"
+        className="lg:hidden shrink-0 border-b border-[var(--border-hairline)] bg-[var(--bg-bone)] px-3 py-1.5 flex items-center gap-1.5"
+      >
+        {(
+          [
+            ["palette", "Palette & YAML"],
+            ["canvas", "Canvas & Chaos"],
+            ["inspector", "Inspector"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setMobilePane(id)}
+            className={`flex-1 h-7 rounded-[5px] text-[11.5px] font-medium border cursor-pointer ${
+              mobilePane === id
+                ? "bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-hairline)]"
+                : "border-transparent text-[var(--text-muted)]"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+
       {/* 3-Pane Workbench */}
       <main className="flex-1 flex min-h-0 overflow-hidden z-10">
-        <NodePalette onRefreshProjects={refreshPersistenceLists} />
+        <div
+          className={`${
+            mobilePane === "palette" ? "flex w-full" : "hidden"
+          } lg:flex lg:w-auto h-full min-h-0`}
+        >
+          <NodePalette onRefreshProjects={refreshPersistenceLists} />
+        </div>
 
-        <section className="flex-1 flex flex-col min-w-0 relative bg-[var(--bg-canvas)]">
+        <section
+          className={`${
+            mobilePane === "canvas" ? "flex" : "hidden"
+          } lg:flex flex-1 flex-col min-w-0 relative bg-[var(--bg-canvas)]`}
+        >
           <div className="flex-1 min-h-0 relative">
             <ArchitectureCanvas />
           </div>
@@ -401,7 +475,13 @@ export default function ChaosArchitectPage() {
           </div>
         </section>
 
-        <FindingsList />
+        <div
+          className={`${
+            mobilePane === "inspector" ? "flex w-full" : "hidden"
+          } lg:flex lg:w-auto h-full min-h-0`}
+        >
+          <FindingsList />
+        </div>
       </main>
 
       <PatchPreviewModal

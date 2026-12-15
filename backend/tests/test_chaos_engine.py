@@ -96,3 +96,34 @@ async def test_rate_limiter_and_replicas_protect_under_traffic_spike():
     assert all(m.status == "healthy" for m in hardened_ticks[-1].metrics.values())
     assert hardened_score >= 90
     assert hardened_score > fragile_score + 40
+
+
+@pytest.mark.asyncio
+async def test_retry_storm_amplifies_load_and_target_node_id_crashes_node():
+    graph = ArchitectureGraph(
+        name="No Internet Root + Retries",
+        nodes=[
+            ArchNode(id="api", label="API", kind="api_service", config=NodeConfig(max_rps=500, is_public=True, replicas=1)),
+            ArchNode(id="worker", label="Worker", kind="worker", config=NodeConfig(max_rps=150, replicas=1)),
+        ],
+        edges=[
+            ArchEdge(id="api->worker", source="api", target="worker", kind="sync_http", timeout_ms=1000, retries=3),
+        ],
+    )
+    ticks = [
+        t async for t in run_chaos_simulation(graph, scenario="traffic_spike", base_rps=120, step_delay_s=0)
+    ]
+    # Root entry node received baseline traffic even without an explicit internet node
+    assert ticks[0].metrics["api"].incoming_rps > 0
+    # Once worker degrades/crashes, retries=3 amplifies forwarded RPS on subsequent tick
+    assert ticks[2].metrics["worker"].incoming_rps > ticks[2].metrics["api"].incoming_rps
+
+    targeted = [
+        t async for t in run_chaos_simulation(
+            graph, scenario="kill_cache", base_rps=50, target_node_id="worker", step_delay_s=0
+        )
+    ]
+    assert targeted[0].metrics["worker"].status == "healthy"
+    assert targeted[1].metrics["worker"].status == "crashed"
+    assert targeted[1].metrics["api"].status == "degraded"
+

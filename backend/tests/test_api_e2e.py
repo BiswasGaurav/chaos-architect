@@ -92,3 +92,96 @@ services:
     )
     assert report_resp.status_code == 200
     assert "ChaosArchitect Pre-Mortem Report" in report_resp.json()["markdown"]
+
+
+def test_all_three_templates_harden_cleanly_after_applying_patches(client: TestClient):
+    templates = client.get("/api/templates").json()
+    assert len(templates) == 3
+
+    for tpl in templates:
+        graph = tpl["graph"]
+        scenario = tpl["recommended_scenario"]
+        create_before = client.post(
+            "/api/simulations",
+            json={"graph": graph, "scenario": scenario, "base_rps": 200},
+        )
+        sim_before_id = create_before.json()["simulation_id"]
+        with client.stream("GET", f"/api/simulations/{sim_before_id}/stream") as resp:
+            assert resp.status_code == 200
+            _ = "".join(resp.iter_text())
+        before = client.get(f"/api/simulations/{sim_before_id}").json()
+        assert before["resilience_score"] < 65
+
+        nodes = {n["id"]: n for n in graph["nodes"]}
+        edges = list(graph["edges"])
+        for p in before["report"]["suggested_patches"]:
+            if p["action"] == "set_edge_timeout":
+                exact = any(e["id"] == p["target_id"] for e in edges)
+                if exact:
+                    for e in edges:
+                        if e["id"] == p["target_id"]:
+                            e["timeout_ms"] = p["timeout_ms"] or 5000
+                elif "->" in p["target_id"]:
+                    src, dst = p["target_id"].split("->", 1)
+                    mids = {
+                        e["target"]
+                        for e in edges
+                        if e["source"] == src and any(e2["source"] == e["target"] and e2["target"] == dst for e2 in edges)
+                    }
+                    for e in edges:
+                        if (e["source"] == src and e["target"] in mids) or (e["source"] in mids and e["target"] == dst):
+                            e["timeout_ms"] = p["timeout_ms"] or 5000
+            elif p["action"] == "increase_replicas":
+                nodes[p["target_id"]]["config"]["replicas"] = max(
+                    nodes[p["target_id"]]["config"]["replicas"], p["replicas"] or 3
+                )
+            elif p["action"] == "enable_auth":
+                nodes[p["target_id"]]["config"]["has_auth"] = True
+            elif p["action"] == "make_private":
+                nodes[p["target_id"]]["config"]["is_public"] = False
+                edges = [e for e in edges if not (e["source"] == "internet" and e["target"] == p["target_id"])]
+            elif p["action"] == "insert_node_before":
+                rl_id = "rate-limiter-1"
+                nodes[rl_id] = {
+                    "id": rl_id,
+                    "label": "Rate Limiter",
+                    "kind": "rate_limiter",
+                    "x": 200,
+                    "y": 220,
+                    "config": {
+                        "max_rps": 115,
+                        "latency_ms": 2,
+                        "cost_per_1k_calls": 0,
+                        "is_public": True,
+                        "has_auth": True,
+                        "has_rate_limit": True,
+                        "replicas": 2,
+                    },
+                }
+                for e in edges:
+                    if e["target"] == p["target_id"]:
+                        e["target"] = rl_id
+                        e["id"] = f"{e['source']}->{rl_id}"
+                edges.append({
+                    "id": f"{rl_id}->{p['target_id']}",
+                    "source": rl_id,
+                    "target": p["target_id"],
+                    "kind": "sync_http",
+                    "timeout_ms": 3000,
+                    "retries": 1,
+                    "traffic_multiplier": 1.0,
+                })
+
+        hardened = {"name": graph["name"], "nodes": list(nodes.values()), "edges": edges}
+        create_after = client.post(
+            "/api/simulations",
+            json={"graph": hardened, "scenario": scenario, "base_rps": 200},
+        )
+        sim_after_id = create_after.json()["simulation_id"]
+        with client.stream("GET", f"/api/simulations/{sim_after_id}/stream") as resp:
+            assert resp.status_code == 200
+            _ = "".join(resp.iter_text())
+        after = client.get(f"/api/simulations/{sim_after_id}").json()
+        assert after["findings"] == [], f"Unexpected remaining findings for {tpl['id']}: {after['findings']}"
+        assert after["resilience_score"] >= 85
+

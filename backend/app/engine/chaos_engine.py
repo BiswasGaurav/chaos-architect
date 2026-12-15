@@ -39,19 +39,24 @@ async def run_chaos_simulation(
     except nx.NetworkXUnfeasible:
         order = [n.id for n in graph.nodes]
 
-    # Identify callers that depend on a cache so cache loss triggers DB stampedes
-    cache_callers: set[str] = set()
-    for edge in graph.edges:
-        dst_node = node_map.get(edge.target)
-        if dst_node and dst_node.kind == "cache":
-            cache_callers.add(edge.source)
+    # Track previous tick status so retries trigger storm amplification on struggling targets
+    prev_status: dict[str, HealthStatus] = {}
 
     for tick in range(1, 9):
         multiplier = _scenario_multiplier(scenario, tick)
         internet_rps = round(base_rps * multiplier, 1)
         rps_map: dict[str, float] = {}
-        for node in graph.nodes:
-            if node.kind == "internet":
+        internet_nodes = [n for n in graph.nodes if n.kind == "internet"]
+        if internet_nodes:
+            for node in internet_nodes:
+                rps_map[node.id] = internet_rps
+        else:
+            # Fallback if user deleted the internet node: seed public/entry root nodes
+            entry_nodes = [
+                n for n in graph.nodes
+                if g.in_degree(n.id) == 0 and n.config.is_public
+            ] or [n for n in graph.nodes if g.in_degree(n.id) == 0]
+            for node in entry_nodes:
                 rps_map[node.id] = internet_rps
 
         tick_metrics: dict[str, NodeTickMetric] = {}
@@ -145,6 +150,10 @@ async def run_chaos_simulation(
                     if dst_node and dst_node.kind in ("external_ai", "external_api"):
                         forwarded *= 2.5
 
+                # Retry storm amplification when target struggled on the previous tick
+                if edge.retries > 0 and prev_status.get(dst) in ("degraded", "crashed"):
+                    forwarded *= 1.0 + min(edge.retries, 5) * 0.5
+
                 # Rate limiter caps outgoing spike (both dedicated node and inline node rate limit)
                 if node.kind == "rate_limiter" or node.config.has_rate_limit:
                     forwarded = min(forwarded, float(capacity))
@@ -213,6 +222,7 @@ async def run_chaos_simulation(
                 reason=edge_reason,
             )
 
+        prev_status = {nid: m.status for nid, m in tick_metrics.items()}
         daily_cost = round(sum(m.estimated_cost_per_hr for m in tick_metrics.values()) * 24.0, 2)
         yield SimulationTick(
             tick=tick,

@@ -126,7 +126,7 @@ def _fragile_ecommerce() -> TemplateItem:
                 kind="database",
                 x=1070,
                 y=230,
-                config=NodeConfig(max_rps=280, latency_ms=22, is_public=False, has_auth=True, replicas=1),
+                config=NodeConfig(max_rps=360, latency_ms=22, is_public=False, has_auth=True, replicas=1),
             ),
             ArchNode(
                 id="stripe-gateway",

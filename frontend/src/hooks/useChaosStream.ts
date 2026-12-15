@@ -10,6 +10,14 @@ import type {
   SimulationTick,
 } from "@/types/chaos";
 
+function safeParseJson<T>(raw: string): T | null {
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
 export function useChaosStream(simulationId: string | null) {
   const setStage = useArchitectStore((s) => s.setStage);
   const setStreamError = useArchitectStore((s) => s.setStreamError);
@@ -28,39 +36,51 @@ export function useChaosStream(simulationId: string | null) {
     let completed = false;
 
     source.addEventListener("stage_started", (e) => {
-      const payload = JSON.parse((e as MessageEvent).data) as { stage: string };
-      setStage(payload.stage);
+      const payload = safeParseJson<{ stage: string }>(
+        (e as MessageEvent).data
+      );
+      if (payload?.stage) setStage(payload.stage);
     });
 
     source.addEventListener("finding", (e) => {
-      addFinding(JSON.parse((e as MessageEvent).data) as Finding);
+      const payload = safeParseJson<Finding>((e as MessageEvent).data);
+      if (payload) addFinding(payload);
     });
 
     source.addEventListener("tick", (e) => {
-      applyTick(JSON.parse((e as MessageEvent).data) as SimulationTick);
+      const payload = safeParseJson<SimulationTick>((e as MessageEvent).data);
+      if (payload) applyTick(payload);
     });
 
     source.addEventListener("attack_step", (e) => {
-      addAttackChain(JSON.parse((e as MessageEvent).data) as AttackChain);
+      const payload = safeParseJson<AttackChain>((e as MessageEvent).data);
+      if (payload) addAttackChain(payload);
     });
 
     source.addEventListener("remediation", (e) => {
-      addPatch(JSON.parse((e as MessageEvent).data) as GraphPatch);
+      const payload = safeParseJson<GraphPatch>((e as MessageEvent).data);
+      if (payload) addPatch(payload);
     });
 
     source.addEventListener("complete", (e) => {
       completed = true;
-      const payload = JSON.parse((e as MessageEvent).data) as {
+      const payload = safeParseJson<{
         score: number;
         executive_summary?: string;
-      };
-      finishRun(payload.score, payload.executive_summary ?? null);
+      }>((e as MessageEvent).data);
+      if (payload) {
+        finishRun(payload.score, payload.executive_summary ?? null);
+      } else {
+        setStreamError("Received malformed completion event from backend.");
+      }
       source.close();
     });
 
     source.onerror = () => {
       if (!completed) {
-        setStreamError("Simulation stream interrupted. Check backend connection.");
+        setStreamError(
+          "Simulation stream interrupted. Check backend connection."
+        );
       }
       source.close();
     };

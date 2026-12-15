@@ -21,7 +21,6 @@ def _deterministic_red_team(
 ) -> RedTeamReport:
     score = compute_resilience_score(graph, findings, ticks)
     node_map = {n.id: n for n in graph.nodes}
-    edge_map = {e.id: e for e in graph.edges}
 
     attack_chains: list[AttackChain] = []
     patches: list[GraphPatch] = []

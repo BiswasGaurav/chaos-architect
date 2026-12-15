@@ -37,7 +37,7 @@ export function NodePalette({ onRefreshProjects }: NodePaletteProps) {
   }
 
   return (
-    <aside className="w-[272px] shrink-0 border-r border-[var(--border-hairline)] bg-[var(--bg-bone)] flex flex-col h-full overflow-y-auto">
+    <aside className="w-full lg:w-[272px] shrink-0 border-r border-[var(--border-hairline)] bg-[var(--bg-bone)] flex flex-col h-full overflow-y-auto">
       <div className="p-4 pb-12 space-y-5">
         <div>
           <div className="flex items-center justify-between mb-2">

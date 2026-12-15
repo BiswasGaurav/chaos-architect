@@ -33,6 +33,7 @@ export type ServiceNodeData = {
   config: NodeConfig;
   metric?: NodeTickMetric;
   highlighted?: boolean;
+  isFaultTarget?: boolean;
 };
 
 export type TrafficEdgeData = {

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import {
   CheckCircle,
+  Lightning,
   ShieldWarning,
   SlidersHorizontal,
   Sparkle,
@@ -13,6 +14,83 @@ import { useArchitectStore } from "@/store/useArchitectStore";
 import type { EdgeKind, FindingSeverity } from "@/types/chaos";
 
 type InspectorTab = "findings" | "red_team" | "editor";
+
+interface NumericInputProps {
+  value: number | null;
+  min?: number;
+  max?: number;
+  step?: number;
+  allowNull?: boolean;
+  placeholder?: string;
+  onCommit: (next: number | null) => void;
+  className?: string;
+}
+
+function NumericInput({
+  value,
+  min,
+  max,
+  step = 1,
+  allowNull = false,
+  placeholder,
+  onCommit,
+  className = "",
+}: NumericInputProps) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const displayed = draft !== null ? draft : value === null ? "" : String(value);
+
+  function commitRaw(raw: string) {
+    const trimmed = raw.trim();
+    if (trimmed === "") {
+      if (allowNull) {
+        onCommit(null);
+      } else {
+        onCommit(min ?? 0);
+      }
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) return;
+    let clamped = parsed;
+    if (min !== undefined) clamped = Math.max(min, clamped);
+    if (max !== undefined) clamped = Math.min(max, clamped);
+    onCommit(clamped);
+  }
+
+  return (
+    <input
+      type="number"
+      min={min}
+      max={max}
+      step={step}
+      placeholder={placeholder}
+      value={displayed}
+      onFocus={() => setDraft(value === null ? "" : String(value))}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setDraft(raw);
+        const trimmed = raw.trim();
+        if (trimmed === "" && allowNull) {
+          onCommit(null);
+          return;
+        }
+        const parsed = Number(trimmed);
+        if (trimmed !== "" && Number.isFinite(parsed)) {
+          if (min === undefined || parsed >= min) {
+            onCommit(max !== undefined ? Math.min(max, parsed) : parsed);
+          }
+        }
+      }}
+      onBlur={() => {
+        if (draft !== null) {
+          commitRaw(draft);
+          setDraft(null);
+        }
+      }}
+      className={className}
+    />
+  );
+}
 
 const SEVERITY_PILL: Record<FindingSeverity, { bg: string; fg: string }> = {
   critical: { bg: "var(--pastel-red-bg)", fg: "var(--pastel-red-fg)" },
@@ -28,6 +106,7 @@ export function FindingsList() {
   const edges = useArchitectStore((s) => s.edges);
   const selectedNodeId = useArchitectStore((s) => s.selectedNodeId);
   const selectedEdgeId = useArchitectStore((s) => s.selectedEdgeId);
+  const targetNodeId = useArchitectStore((s) => s.targetNodeId);
 
   const findings = useArchitectStore((s) => s.findings);
   const ticks = useArchitectStore((s) => s.ticks);
@@ -43,6 +122,7 @@ export function FindingsList() {
   const recentSimulations = useArchitectStore((s) => s.recentSimulations);
 
   const highlightNodes = useArchitectStore((s) => s.highlightNodes);
+  const setTargetNodeId = useArchitectStore((s) => s.setTargetNodeId);
   const applyPatch = useArchitectStore((s) => s.applyPatch);
   const updateNodeLabel = useArchitectStore((s) => s.updateNodeLabel);
   const updateNodeConfig = useArchitectStore((s) => s.updateNodeConfig);
@@ -71,7 +151,7 @@ export function FindingsList() {
     : [];
 
   return (
-    <aside className="w-[360px] shrink-0 border-l border-[var(--border-hairline)] bg-[var(--bg-surface)] flex flex-col h-full">
+    <aside className="w-full lg:w-[360px] shrink-0 border-l border-[var(--border-hairline)] bg-[var(--bg-surface)] flex flex-col h-full">
       <div className="px-4 pt-3 border-b border-[var(--border-hairline)] flex items-center gap-4">
         <button
           type="button"
@@ -471,13 +551,12 @@ export function FindingsList() {
                     <label className="block font-mono text-[10px] uppercase text-[var(--text-muted)] mb-1">
                       Max RPS / Replica
                     </label>
-                    <input
-                      type="number"
+                    <NumericInput
                       min={1}
                       value={selectedNode.data.config.max_rps}
-                      onChange={(e) =>
+                      onCommit={(val) =>
                         updateNodeConfig(selectedNode.id, {
-                          max_rps: Math.max(1, Number(e.target.value) || 1),
+                          max_rps: val ?? 1,
                         })
                       }
                       className="w-full h-8 rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 font-mono text-[12px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--text-primary)]"
@@ -487,14 +566,13 @@ export function FindingsList() {
                     <label className="block font-mono text-[10px] uppercase text-[var(--text-muted)] mb-1">
                       Replicas
                     </label>
-                    <input
-                      type="number"
+                    <NumericInput
                       min={1}
                       max={32}
                       value={selectedNode.data.config.replicas}
-                      onChange={(e) =>
+                      onCommit={(val) =>
                         updateNodeConfig(selectedNode.id, {
-                          replicas: Math.max(1, Number(e.target.value) || 1),
+                          replicas: val ?? 1,
                         })
                       }
                       className="w-full h-8 rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 font-mono text-[12px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--text-primary)]"
@@ -507,13 +585,12 @@ export function FindingsList() {
                     <label className="block font-mono text-[10px] uppercase text-[var(--text-muted)] mb-1">
                       Latency (ms)
                     </label>
-                    <input
-                      type="number"
+                    <NumericInput
                       min={0}
                       value={selectedNode.data.config.latency_ms}
-                      onChange={(e) =>
+                      onCommit={(val) =>
                         updateNodeConfig(selectedNode.id, {
-                          latency_ms: Math.max(0, Number(e.target.value) || 0),
+                          latency_ms: val ?? 0,
                         })
                       }
                       className="w-full h-8 rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 font-mono text-[12px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--text-primary)]"
@@ -523,23 +600,51 @@ export function FindingsList() {
                     <label className="block font-mono text-[10px] uppercase text-[var(--text-muted)] mb-1">
                       Cost / 1k Calls ($)
                     </label>
-                    <input
-                      type="number"
+                    <NumericInput
                       min={0}
                       step={0.5}
                       value={selectedNode.data.config.cost_per_1k_calls}
-                      onChange={(e) =>
+                      onCommit={(val) =>
                         updateNodeConfig(selectedNode.id, {
-                          cost_per_1k_calls: Math.max(
-                            0,
-                            Number(e.target.value) || 0
-                          ),
+                          cost_per_1k_calls: val ?? 0,
                         })
                       }
                       className="w-full h-8 rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 font-mono text-[12px] text-[var(--text-primary)] focus:outline-none focus:border-[var(--text-primary)]"
                     />
                   </div>
                 </div>
+
+                {selectedNode.data.kind !== "internet" && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTargetNodeId(
+                        targetNodeId === selectedNode.id
+                          ? null
+                          : selectedNode.id
+                      )
+                    }
+                    style={
+                      targetNodeId === selectedNode.id
+                        ? {
+                            background: "var(--pastel-yellow-bg)",
+                            color: "var(--pastel-yellow-fg)",
+                            borderColor: "var(--pastel-yellow-border)",
+                          }
+                        : undefined
+                    }
+                    className={`w-full h-8 rounded-[5px] border text-[11.5px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                      targetNodeId === selectedNode.id
+                        ? ""
+                        : "border-[var(--border-hairline)] bg-[var(--bg-bone)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+                    }`}
+                  >
+                    <Lightning size={13} weight="bold" />
+                    {targetNodeId === selectedNode.id
+                      ? "Armed: Crash This Node at Tick 2"
+                      : "Arm Node Fault (Kill at Tick 2)"}
+                  </button>
+                )}
 
                 <div className="space-y-2 pt-1 border-t border-[var(--border-hairline)]">
                   <label className="flex items-center justify-between text-[12px] text-[var(--text-body)] cursor-pointer">
@@ -624,44 +729,54 @@ export function FindingsList() {
                   </select>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-3 gap-2">
                   <div>
                     <label className="block font-mono text-[10px] uppercase text-[var(--text-muted)] mb-1">
-                      Timeout (ms, blank = none)
+                      Timeout (ms)
                     </label>
-                    <input
-                      type="number"
+                    <NumericInput
                       min={50}
-                      placeholder="Unbounded"
-                      value={selectedEdge.data?.timeout_ms ?? ""}
-                      onChange={(e) => {
-                        const raw = e.target.value.trim();
+                      allowNull
+                      placeholder="None"
+                      value={selectedEdge.data?.timeout_ms ?? null}
+                      onCommit={(val) =>
                         updateEdgeData(selectedEdge.id, {
-                          timeout_ms:
-                            raw === "" ? null : Math.max(50, Number(raw)),
-                        });
-                      }}
-                      className="w-full h-8 rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 font-mono text-[12px] text-[var(--text-primary)]"
+                          timeout_ms: val,
+                        })
+                      }
+                      className="w-full h-8 rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 font-mono text-[12px] text-[var(--text-primary)]"
                     />
                   </div>
                   <div>
                     <label className="block font-mono text-[10px] uppercase text-[var(--text-muted)] mb-1">
-                      Traffic Multiplier
+                      Retries
                     </label>
-                    <input
-                      type="number"
+                    <NumericInput
+                      min={0}
+                      max={10}
+                      value={selectedEdge.data?.retries ?? 0}
+                      onCommit={(val) =>
+                        updateEdgeData(selectedEdge.id, {
+                          retries: val ?? 0,
+                        })
+                      }
+                      className="w-full h-8 rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 font-mono text-[12px] text-[var(--text-primary)]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-mono text-[10px] uppercase text-[var(--text-muted)] mb-1">
+                      Multiplier
+                    </label>
+                    <NumericInput
                       min={0.1}
                       step={0.1}
                       value={selectedEdge.data?.traffic_multiplier ?? 1}
-                      onChange={(e) =>
+                      onCommit={(val) =>
                         updateEdgeData(selectedEdge.id, {
-                          traffic_multiplier: Math.max(
-                            0.1,
-                            Number(e.target.value) || 1
-                          ),
+                          traffic_multiplier: val ?? 1,
                         })
                       }
-                      className="w-full h-8 rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 font-mono text-[12px] text-[var(--text-primary)]"
+                      className="w-full h-8 rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 font-mono text-[12px] text-[var(--text-primary)]"
                     />
                   </div>
                 </div>

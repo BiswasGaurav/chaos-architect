@@ -80,6 +80,7 @@ export function createSimulation(payload: {
   graph: ArchitectureGraph;
   scenario: ScenarioType;
   base_rps: number;
+  target_node_id?: string | null;
   project_id?: string | null;
 }): Promise<{ simulation_id: string }> {
   return requestJson<{ simulation_id: string }>("/api/simulations", {
