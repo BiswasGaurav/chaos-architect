@@ -47,7 +47,7 @@ class ArchEdge(BaseModel):
     source: str
     target: str
     kind: EdgeKind = "sync_http"
-    timeout_ms: int | None = None
+    timeout_ms: int | None = Field(default=None, ge=1)
     retries: int = Field(default=0, ge=0)
     traffic_multiplier: float = Field(default=1.0, gt=0.0)
 

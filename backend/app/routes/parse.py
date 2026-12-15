@@ -28,6 +28,16 @@ def export_compose(payload: ComposeExportRequest) -> ComposeExportResponse:
     return export_hardened_compose(payload.graph, original_yaml=payload.original_yaml)
 
 
+def _md_inline(value: str) -> str:
+    """Keep single-line Markdown headings and table cells intact."""
+    return value.replace("\r", " ").replace("\n", " ").strip()
+
+
+def _md_table_cell(value: str) -> str:
+    """Escape pipe characters inside Markdown table cells."""
+    return _md_inline(value).replace("|", "\\|")
+
+
 @router.post("/export/report", response_model=ReportExportResponse)
 def export_report(payload: ReportExportRequest) -> ReportExportResponse:
     """Render a structured Markdown Pre-Mortem Incident Report."""
@@ -35,7 +45,7 @@ def export_report(payload: ReportExportRequest) -> ReportExportResponse:
     score = payload.report.resilience_score if payload.report else "N/A"
 
     lines = [
-        f"# ChaosArchitect Pre-Mortem Report: {payload.graph.name}",
+        f"# ChaosArchitect Pre-Mortem Report: {_md_inline(payload.graph.name)}",
         "",
         f"- **Generated:** {timestamp}",
         f"- **Scenario:** `{payload.scenario}`",
@@ -72,9 +82,9 @@ def export_report(payload: ReportExportRequest) -> ReportExportResponse:
             "|---|---|---:|---:|---|",
         ])
         for nid, metric in final_tick.metrics.items():
-            reason = metric.reason or "Nominal"
+            reason = _md_table_cell(metric.reason or "Nominal")
             lines.append(
-                f"| `{nid}` | `{metric.status}` | {metric.incoming_rps:,.1f} | {metric.utilization_pct:.1f}% | {reason} |"
+                f"| `{_md_table_cell(nid)}` | `{metric.status}` | {metric.incoming_rps:,.1f} | {metric.utilization_pct:.1f}% | {reason} |"
             )
         lines.append("")
 

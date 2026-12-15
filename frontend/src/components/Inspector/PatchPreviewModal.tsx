@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Copy, DownloadSimple, X } from "@phosphor-icons/react";
 import { exportHardenedCompose, exportPreMortemReport } from "@/lib/api";
 import { useArchitectStore } from "@/store/useArchitectStore";
@@ -25,6 +25,11 @@ export function PatchPreviewModal({
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dialogPanelRef = useRef<HTMLDivElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  const revokeTimersRef = useRef<number[]>([]);
 
   const toArchitectureGraph = useArchitectStore((s) => s.toArchitectureGraph);
   const composeYaml = useArchitectStore((s) => s.composeYaml);
@@ -101,6 +106,64 @@ export function PatchPreviewModal({
     patches,
   ]);
 
+  useEffect(() => {
+    if (!open) return;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const frameId = window.requestAnimationFrame(() => {
+      if (closeButtonRef.current) {
+        closeButtonRef.current.focus();
+      } else {
+        dialogPanelRef.current?.focus();
+      }
+    });
+
+    function onTrapKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Tab") return;
+      const panel = dialogPanelRef.current;
+      if (!panel) return;
+      const focusable = Array.from(
+        panel.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
+      );
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey) {
+        if (document.activeElement === first || !panel.contains(document.activeElement)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (document.activeElement === last || !panel.contains(document.activeElement)) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+
+    document.addEventListener("keydown", onTrapKeyDown);
+    return () => {
+      window.cancelAnimationFrame(frameId);
+      document.removeEventListener("keydown", onTrapKeyDown);
+      const prev = previousFocusRef.current;
+      if (prev && prev.isConnected) {
+        prev.focus();
+      }
+    };
+  }, [open]);
+
+  useEffect(() => {
+    const timers = revokeTimersRef.current;
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      for (const timerId of timers) {
+        window.clearTimeout(timerId);
+      }
+    };
+  }, []);
+
   if (!open) return null;
 
   const activeText =
@@ -112,7 +175,13 @@ export function PatchPreviewModal({
     try {
       await navigator.clipboard.writeText(activeText);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 1800);
     } catch {
       setError("Clipboard access denied by browser.");
     }
@@ -133,7 +202,8 @@ export function PatchPreviewModal({
     link.href = url;
     link.download = filename;
     link.click();
-    URL.revokeObjectURL(url);
+    const timerId = window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    revokeTimersRef.current.push(timerId);
   }
 
   return (
@@ -146,33 +216,29 @@ export function PatchPreviewModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-4xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[10px] overflow-hidden flex flex-col max-h-[85vh]"
+        ref={dialogPanelRef}
+        tabIndex={-1}
+        className="w-full max-w-4xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[10px] overflow-hidden flex flex-col max-h-[85vh] focus:outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Faux-OS minimalist window bar */}
-        <div className="px-4 py-2.5 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-1.5" aria-hidden="true">
+        <div className="px-3 sm:px-4 py-2.5 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3 min-w-0">
+            <div className="hidden sm:flex items-center gap-1.5" aria-hidden="true">
               <span className="w-2.5 h-2.5 rounded-full bg-[var(--border-strong)] opacity-50" />
               <span className="w-2.5 h-2.5 rounded-full bg-[var(--border-strong)] opacity-50" />
               <span className="w-2.5 h-2.5 rounded-full bg-[var(--border-strong)] opacity-50" />
             </div>
-            <div className="h-4 w-px bg-[var(--border-hairline)]" />
-            <div className="flex items-center gap-1">
+            <div className="hidden sm:block h-4 w-px bg-[var(--border-hairline)]" />
+            <div role="tablist" aria-label="Export format" className="flex flex-wrap items-center gap-1">
               <button
                 type="button"
+                role="tab"
+                aria-selected={mode === "compose"}
                 onClick={() => setMode("compose")}
-                style={
-                  mode === "compose"
-                    ? {
-                        background: "var(--btn-primary-bg)",
-                        color: "var(--btn-primary-fg)",
-                      }
-                    : undefined
-                }
                 className={`px-2.5 py-1 rounded-[5px] text-[12px] font-medium cursor-pointer ${
                   mode === "compose"
-                    ? ""
+                    ? "btn-primary"
                     : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 }`}
               >
@@ -180,18 +246,12 @@ export function PatchPreviewModal({
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={mode === "report"}
                 onClick={() => setMode("report")}
-                style={
-                  mode === "report"
-                    ? {
-                        background: "var(--btn-primary-bg)",
-                        color: "var(--btn-primary-fg)",
-                      }
-                    : undefined
-                }
                 className={`px-2.5 py-1 rounded-[5px] text-[12px] font-medium cursor-pointer ${
                   mode === "report"
-                    ? ""
+                    ? "btn-primary"
                     : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 }`}
               >
@@ -200,7 +260,7 @@ export function PatchPreviewModal({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 ml-auto">
             <button
               type="button"
               disabled={loading || !activeText}
@@ -224,6 +284,7 @@ export function PatchPreviewModal({
               Download
             </button>
             <button
+              ref={closeButtonRef}
               type="button"
               onClick={onClose}
               aria-label="Close modal"

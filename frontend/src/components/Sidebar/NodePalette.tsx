@@ -55,8 +55,11 @@ export function NodePalette({ onRefreshProjects }: NodePaletteProps) {
   }
 
   return (
-    <aside className="w-full lg:w-[272px] shrink-0 border-r border-[var(--border-hairline)] bg-[var(--bg-bone)] flex flex-col h-full overflow-y-auto">
-      <div className="p-4 pb-12 space-y-5">
+    <aside
+      aria-label="Component Palette"
+      className="w-full lg:w-[272px] shrink-0 border-r border-[var(--border-hairline)] bg-[var(--bg-bone)] flex flex-col h-full overflow-y-auto"
+    >
+      <div className="p-4 pb-16 lg:pb-12 space-y-5">
         <div>
           <div className="flex items-center justify-between mb-2">
             <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-muted)]">

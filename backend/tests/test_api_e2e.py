@@ -185,3 +185,79 @@ def test_all_three_templates_harden_cleanly_after_applying_patches(client: TestC
         assert after["findings"] == [], f"Unexpected remaining findings for {tpl['id']}: {after['findings']}"
         assert after["resilience_score"] >= 85
 
+
+def test_regression_edge_cases_404_sse_validation_dangling_edge_and_markdown_escape(client: TestClient):
+    missing_stream = client.get("/api/simulations/nonexistent-id/stream")
+    assert missing_stream.status_code == 404
+
+    blank_project = client.post(
+        "/api/projects",
+        json={"name": "   ", "graph": {"name": "Empty", "nodes": [], "edges": []}},
+    )
+    assert blank_project.status_code == 422
+
+    bad_timeout = client.post(
+        "/api/simulations",
+        json={
+            "graph": {
+                "name": "Bad Timeout",
+                "nodes": [{"id": "a", "label": "A", "kind": "api_service"}],
+                "edges": [{"id": "e1", "source": "a", "target": "b", "timeout_ms": -5}],
+            },
+            "scenario": "traffic_spike",
+            "base_rps": 100,
+        },
+    )
+    assert bad_timeout.status_code == 422
+
+    dangling_graph = {
+        "name": "Report | Line1\nLine2",
+        "nodes": [
+            {"id": "internet", "label": "Internet", "kind": "internet"},
+            {"id": "ai", "label": "OpenAI", "kind": "external_ai"},
+        ],
+        "edges": [
+            {"id": "ghost->ai", "source": "ghost", "target": "ai", "kind": "sync_http", "timeout_ms": None}
+        ],
+    }
+    create_resp = client.post(
+        "/api/simulations",
+        json={"graph": dangling_graph, "scenario": "traffic_spike", "base_rps": 100},
+    )
+    assert create_resp.status_code == 200
+    sim_id = create_resp.json()["simulation_id"]
+    with client.stream("GET", f"/api/simulations/{sim_id}/stream") as stream_resp:
+        assert stream_resp.status_code == 200
+        body = "".join(stream_resp.iter_text())
+    assert "event: complete" in body
+
+    report_resp = client.post(
+        "/api/export/report",
+        json={
+            "graph": dangling_graph,
+            "scenario": "traffic_spike",
+            "findings": [],
+            "ticks": [
+                {
+                    "tick": 1,
+                    "total_rps": 100,
+                    "estimated_daily_cost_usd": 10,
+                    "metrics": {
+                        "n|1": {
+                            "node_id": "n|1",
+                            "status": "healthy",
+                            "incoming_rps": 10,
+                            "utilization_pct": 5,
+                            "reason": "a|b\nc",
+                        }
+                    },
+                }
+            ],
+        },
+    )
+    assert report_resp.status_code == 200
+    md = report_resp.json()["markdown"]
+    assert "# ChaosArchitect Pre-Mortem Report: Report | Line1 Line2" in md
+    assert "`n\\|1`" in md
+    assert "a\\|b c" in md
+

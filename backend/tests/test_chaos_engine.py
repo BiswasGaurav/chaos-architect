@@ -127,3 +127,26 @@ async def test_retry_storm_amplifies_load_and_target_node_id_crashes_node():
     assert targeted[1].metrics["worker"].status == "crashed"
     assert targeted[1].metrics["api"].status == "degraded"
 
+
+@pytest.mark.asyncio
+async def test_cyclic_graph_and_secondary_internet_node_simulate_cleanly():
+    graph = ArchitectureGraph(
+        name="Cyclic Stack",
+        nodes=[
+            ArchNode(id="internet-1", label="Secondary Ingress", kind="internet", config=NodeConfig(is_public=True)),
+            ArchNode(id="api", label="API", kind="api_service", config=NodeConfig(max_rps=500, is_public=True, replicas=1)),
+            ArchNode(id="worker", label="Worker", kind="worker", config=NodeConfig(max_rps=500, replicas=1)),
+        ],
+        edges=[
+            ArchEdge(id="internet-1->api", source="internet-1", target="api", kind="sync_http"),
+            ArchEdge(id="api->worker", source="api", target="worker", kind="sync_http", timeout_ms=1000),
+            ArchEdge(id="worker->api", source="worker", target="api", kind="sync_http", timeout_ms=1000),
+        ],
+    )
+    ticks = [
+        t async for t in run_chaos_simulation(graph, scenario="traffic_spike", base_rps=100, step_delay_s=0)
+    ]
+    assert len(ticks) == 8
+    assert ticks[0].metrics["api"].incoming_rps > 0
+    assert ticks[0].metrics["worker"].incoming_rps > 0
+

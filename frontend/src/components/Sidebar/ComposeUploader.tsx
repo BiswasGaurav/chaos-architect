@@ -48,11 +48,15 @@ export function ComposeUploader() {
   }
 
   function handleFileRead(file: File) {
+    setError(null);
     const reader = new FileReader();
     reader.onload = () => {
       const text = typeof reader.result === "string" ? reader.result : "";
       setYamlText(text);
       void handleParse(text);
+    };
+    reader.onerror = () => {
+      setError("Failed to read local docker-compose file.");
     };
     reader.readAsText(file);
   }
@@ -84,7 +88,7 @@ export function ComposeUploader() {
           const file = e.dataTransfer.files?.[0];
           if (file) handleFileRead(file);
         }}
-        className={`flex flex-col items-center justify-center gap-1.5 p-3 rounded-[8px] border border-dashed text-center cursor-pointer transition-colors ${
+        className={`flex flex-col items-center justify-center gap-1.5 p-3 rounded-[8px] border border-dashed text-center cursor-pointer transition-colors focus-within:ring-1 focus-within:ring-[var(--text-primary)] ${
           isDragging
             ? "border-[var(--text-primary)] bg-[var(--bg-subtle)]"
             : "border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)]"
@@ -93,10 +97,12 @@ export function ComposeUploader() {
         <input
           type="file"
           accept=".yml,.yaml"
-          className="hidden"
+          aria-label="Browse local docker-compose.yml file"
+          className="sr-only"
           onChange={(e) => {
             const file = e.target.files?.[0];
             if (file) handleFileRead(file);
+            e.target.value = "";
           }}
         />
         <UploadSimple

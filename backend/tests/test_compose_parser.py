@@ -117,3 +117,64 @@ services:
     assert node_map["api"].config.max_rps == 250
     assert edge_map["internet->db"].kind == "db_query"
 
+
+def test_parse_compose_handles_internet_service_scalar_deps_dupes_and_unicode_timeout():
+    yaml_text = """
+services:
+  internet:
+    image: nginx:alpine
+    ports:
+      - "80:80"
+    depends_on:
+      - api
+      - api
+  api:
+    image: python:3.14-slim
+    environment:
+      DB_TIMEOUT_MS: "²"
+    depends_on:
+      - db
+      - db
+  db: "postgres:16-alpine"
+"""
+    graph = parse_compose_to_graph(yaml_text)
+    node_ids = [n.id for n in graph.nodes]
+    edge_ids = [e.id for e in graph.edges]
+
+    assert len(node_ids) == len(set(node_ids))
+    assert "internet" in node_ids
+    assert "internet-service" in node_ids
+    assert len(edge_ids) == len(set(edge_ids))
+    api_edges = [e for e in graph.edges if e.source == "api"]
+    assert all(e.timeout_ms is None for e in api_edges)
+
+
+def test_export_hardened_compose_preserves_original_images_and_env_vars():
+    yaml_text = """
+services:
+  gateway:
+    image: nginx:alpine
+    ports:
+      - "80:80"
+    depends_on:
+      - chat-api
+  chat-api:
+    image: myorg/chat-api:v2.4
+    environment:
+      OPENAI_API_KEY: "${OPENAI_API_KEY}"
+      AUTH_REQUIRED: "false"
+    volumes:
+      - ./app:/app
+"""
+    graph = parse_compose_to_graph(yaml_text)
+    for node in graph.nodes:
+        if node.id == "chat-api":
+            node.config.has_auth = True
+    exported = export_hardened_compose(graph, original_yaml=yaml_text)
+    assert "nginx:alpine" in exported.hardened_yaml
+    assert "myorg/chat-api:v2.4" in exported.hardened_yaml
+    assert "OPENAI_API_KEY" in exported.hardened_yaml
+    assert "AUTH_REQUIRED" not in exported.hardened_yaml
+    assert "REQUIRE_AUTH" in exported.hardened_yaml
+    assert "./app:/app" in exported.hardened_yaml
+

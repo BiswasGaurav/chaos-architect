@@ -31,7 +31,7 @@ export function useChaosStream(simulationId: string | null) {
     if (!simulationId) return;
 
     const source = new EventSource(
-      `${API_BASE_URL}/api/simulations/${simulationId}/stream`
+      `${API_BASE_URL}/api/simulations/${encodeURIComponent(simulationId)}/stream`
     );
     let completed = false;
 

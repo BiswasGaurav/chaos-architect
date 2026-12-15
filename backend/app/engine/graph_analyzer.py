@@ -3,18 +3,18 @@ from app.models.graph import ArchitectureGraph
 from app.models.simulation import Finding
 
 
-def build_nx_graph(graph: ArchitectureGraph) -> nx.DiGraph:
-    """Convert an ArchitectureGraph into a NetworkX DiGraph."""
-    g = nx.DiGraph()
+def build_nx_graph(graph: ArchitectureGraph) -> nx.MultiDiGraph:
+    """Convert an ArchitectureGraph into a NetworkX MultiDiGraph."""
+    g = nx.MultiDiGraph()
     for node in graph.nodes:
         g.add_node(node.id, spec=node)
     for edge in graph.edges:
         if edge.source in g and edge.target in g:
-            g.add_edge(edge.source, edge.target, spec=edge)
+            g.add_edge(edge.source, edge.target, key=edge.id, spec=edge)
     return g
 
 
-def _has_upstream_rate_limiter(g: nx.DiGraph, node_map: dict, node_id: str) -> bool:
+def _has_upstream_rate_limiter(g: nx.MultiDiGraph, node_map: dict, node_id: str) -> bool:
     if node_id not in g:
         return False
     visited = set()
@@ -36,11 +36,19 @@ def analyze_structure(graph: ArchitectureGraph) -> list[Finding]:
     g = build_nx_graph(graph)
     findings: list[Finding] = []
     node_map = {n.id: n for n in graph.nodes}
+    internet_ids = [n.id for n in graph.nodes if n.kind == "internet"]
+
+    def _direct_internet_edges(target_id: str) -> list[str]:
+        return [
+            e.id
+            for e in graph.edges
+            if e.target == target_id and e.source in node_map and node_map[e.source].kind == "internet"
+        ]
 
     # Rule 1: Directly exposed database or cache
     for node in graph.nodes:
-        direct_internet = "internet" in g and g.has_edge("internet", node.id)
-        if node.kind in ("database", "cache") and (node.config.is_public or direct_internet):
+        direct_edge_ids = _direct_internet_edges(node.id)
+        if node.kind in ("database", "cache") and (node.config.is_public or direct_edge_ids):
             findings.append(
                 Finding(
                     id=f"exposed-{node.id}",
@@ -48,13 +56,13 @@ def analyze_structure(graph: ArchitectureGraph) -> list[Finding]:
                     title=f"{node.label} is directly exposed to the Internet",
                     description="Databases and caches must remain on private networks behind an authenticated API or gateway.",
                     affected_node_ids=[node.id],
-                    affected_edge_ids=[f"internet->{node.id}"] if direct_internet else [],
+                    affected_edge_ids=direct_edge_ids,
                 )
             )
 
     # Rule 2: Public API service without rate limiting
     for node in graph.nodes:
-        is_internet_facing = node.config.is_public or ("internet" in g and g.has_edge("internet", node.id))
+        is_internet_facing = node.config.is_public or bool(_direct_internet_edges(node.id))
         if node.kind == "api_service" and is_internet_facing and not node.config.has_rate_limit:
             if not _has_upstream_rate_limiter(g, node_map, node.id):
                 findings.append(
@@ -92,11 +100,13 @@ def analyze_structure(graph: ArchitectureGraph) -> list[Finding]:
 
     # Rule 4: Unauthenticated public service reaching sensitive data or paid AI APIs
     for node in graph.nodes:
-        is_internet_facing = node.config.is_public or ("internet" in g and g.has_edge("internet", node.id))
+        is_internet_facing = node.config.is_public or bool(_direct_internet_edges(node.id))
         if node.kind == "api_service" and is_internet_facing and not node.config.has_auth:
             reachable = nx.descendants(g, node.id) if node.id in g else set()
             sensitive = [
-                nid for nid in reachable if node_map[nid].kind in ("database", "external_ai", "external_api")
+                nid
+                for nid in reachable
+                if nid in node_map and node_map[nid].kind in ("database", "external_ai", "external_api")
             ]
             if sensitive:
                 findings.append(
@@ -110,10 +120,10 @@ def analyze_structure(graph: ArchitectureGraph) -> list[Finding]:
                 )
 
     # Rule 5: Single Point of Failure (articulation points or single-replica primary databases)
-    if "internet" in g:
-        undirected = g.to_undirected()
+    if internet_ids:
+        undirected = nx.Graph(g)
         cut_vertices = set(nx.articulation_points(undirected))
-        reachable = nx.descendants(g, "internet")
+        reachable = set().union(*(nx.descendants(g, iid) for iid in internet_ids if iid in g))
         spof_candidates = {
             nid
             for nid in reachable

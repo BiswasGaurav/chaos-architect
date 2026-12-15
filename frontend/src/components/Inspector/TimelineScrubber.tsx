@@ -5,6 +5,7 @@ import { CaretLeft, CaretRight, Pause, Play } from "@phosphor-icons/react";
 import { useArchitectStore } from "@/store/useArchitectStore";
 
 export function TimelineScrubber() {
+  const nodes = useArchitectStore((s) => s.nodes);
   const ticks = useArchitectStore((s) => s.ticks);
   const activeTickIndex = useArchitectStore((s) => s.activeTickIndex);
   const isPlayingTimeline = useArchitectStore((s) => s.isPlayingTimeline);
@@ -28,12 +29,15 @@ export function TimelineScrubber() {
 
   if (ticks.length === 0) return null;
 
+  const internetIds = new Set(
+    nodes.filter((n) => n.data.kind === "internet").map((n) => n.id)
+  );
   const activeTick = ticks[activeTickIndex] ?? ticks[ticks.length - 1];
   const crashedCount = Object.entries(activeTick.metrics).filter(
-    ([id, m]) => id !== "internet" && m.status === "crashed"
+    ([id, m]) => !internetIds.has(id) && m.status === "crashed"
   ).length;
   const degradedCount = Object.entries(activeTick.metrics).filter(
-    ([id, m]) => id !== "internet" && m.status === "degraded"
+    ([id, m]) => !internetIds.has(id) && m.status === "degraded"
   ).length;
 
   return (
@@ -83,10 +87,10 @@ export function TimelineScrubber() {
           {ticks.map((tick, index) => {
             const isActive = index === activeTickIndex;
             const hasCrash = Object.entries(tick.metrics).some(
-              ([id, m]) => id !== "internet" && m.status === "crashed"
+              ([id, m]) => !internetIds.has(id) && m.status === "crashed"
             );
             const hasDeg = Object.entries(tick.metrics).some(
-              ([id, m]) => id !== "internet" && m.status === "degraded"
+              ([id, m]) => !internetIds.has(id) && m.status === "degraded"
             );
             return (
               <button

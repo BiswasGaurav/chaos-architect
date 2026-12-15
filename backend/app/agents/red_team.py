@@ -21,6 +21,8 @@ def _deterministic_red_team(
 ) -> RedTeamReport:
     score = compute_resilience_score(graph, findings, ticks)
     node_map = {n.id: n for n in graph.nodes}
+    internet_ids = {n.id for n in graph.nodes if n.kind == "internet"}
+    default_entry = next((n.id for n in graph.nodes if n.kind == "internet"), "internet")
 
     attack_chains: list[AttackChain] = []
     patches: list[GraphPatch] = []
@@ -36,20 +38,24 @@ def _deterministic_red_team(
         nid
         for t in ticks
         for nid, metric in t.metrics.items()
-        if nid != "internet" and metric.status == "crashed"
+        if nid not in internet_ids and metric.status == "crashed"
     })
 
     # 1. Exposed database/cache exploit chain
     exposed_dbs = [
         n for n in graph.nodes
-        if n.kind in ("database", "cache") and (n.config.is_public or any(e.source == "internet" and e.target == n.id for e in graph.edges))
+        if n.kind in ("database", "cache")
+        and (
+            n.config.is_public
+            or any(e.source in node_map and node_map[e.source].kind == "internet" and e.target == n.id for e in graph.edges)
+        )
     ]
     for db in exposed_dbs:
         attack_chains.append(
             AttackChain(
                 title=f"Direct Internet Exposure on {db.label}",
                 severity="critical",
-                attacker_entry_node="internet",
+                attacker_entry_node=default_entry,
                 compromised_nodes=[db.id],
                 step_by_step_exploit=[
                     f"External scanner probes host ports mapped directly to {db.label}.",
@@ -88,7 +94,7 @@ def _deterministic_red_team(
             AttackChain(
                 title=f"Unthrottled Flood & Cost Amplification via {api.label}",
                 severity="high",
-                attacker_entry_node="internet",
+                attacker_entry_node=default_entry,
                 compromised_nodes=compromised,
                 step_by_step_exploit=[
                     f"Automated botnet sends sustained requests into {api.label} without rate limits.",
@@ -112,8 +118,12 @@ def _deterministic_red_team(
     # 3. Unbounded sync_http hang propagation
     unbounded_edges = [
         e for e in graph.edges
-        if e.kind == "sync_http" and e.timeout_ms is None and e.source != "internet"
-        and e.target in node_map and node_map[e.target].kind in ("external_ai", "external_api", "api_service", "worker")
+        if e.kind == "sync_http"
+        and e.timeout_ms is None
+        and e.source in node_map
+        and node_map[e.source].kind != "internet"
+        and e.target in node_map
+        and node_map[e.target].kind in ("external_ai", "external_api", "api_service", "worker")
     ]
     if unbounded_edges:
         first_edge = unbounded_edges[0]
@@ -123,7 +133,7 @@ def _deterministic_red_team(
             AttackChain(
                 title=f"Synchronous Thread-Pool Exhaustion ({src_label} -> {dst_label})",
                 severity="high",
-                attacker_entry_node="internet",
+                attacker_entry_node=default_entry,
                 compromised_nodes=[first_edge.target, first_edge.source],
                 step_by_step_exploit=[
                     f"{dst_label} experiences elevated latency or partial outage.",
@@ -184,7 +194,7 @@ def _deterministic_red_team(
                 AttackChain(
                     title=f"Capacity Saturation Under '{scenario}'",
                     severity="medium",
-                    attacker_entry_node="internet",
+                    attacker_entry_node=default_entry,
                     compromised_nodes=crashed_nodes,
                     step_by_step_exploit=[
                         f"Workload pattern '{scenario}' exceeds provisioned node capacity.",
@@ -198,7 +208,7 @@ def _deterministic_red_team(
                 AttackChain(
                     title="No Exploitable Critical Paths Observed",
                     severity="low",
-                    attacker_entry_node="internet",
+                    attacker_entry_node=default_entry,
                     compromised_nodes=[],
                     step_by_step_exploit=[
                         "Edge rate limits, bounded timeouts, and multi-replica services absorbed simulated load.",
@@ -277,11 +287,19 @@ async def run_red_team_analysis(
             resp.raise_for_status()
             content = resp.json()["choices"][0]["message"]["content"]
             parsed = RedTeamReport.model_validate_json(content)
-            # Keep deterministic score consistency and filter patches to valid IDs
-            valid_patches = [
-                p for p in parsed.suggested_patches
-                if p.target_id in valid_node_ids or p.target_id in valid_edge_ids
-            ]
+            # Keep deterministic score consistency and filter patches to valid target types and parameters
+            def _is_valid_patch(patch: GraphPatch) -> bool:
+                if patch.action == "set_edge_timeout":
+                    return patch.target_id in valid_edge_ids and (
+                        patch.timeout_ms is None or patch.timeout_ms >= 1
+                    )
+                if patch.target_id not in valid_node_ids:
+                    return False
+                if patch.action == "increase_replicas" and patch.replicas is not None and patch.replicas < 1:
+                    return False
+                return True
+
+            valid_patches = [p for p in parsed.suggested_patches if _is_valid_patch(p)]
             return RedTeamReport(
                 resilience_score=baseline.resilience_score,
                 executive_summary=parsed.executive_summary,

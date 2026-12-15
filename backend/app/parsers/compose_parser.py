@@ -165,17 +165,29 @@ def parse_compose_to_graph(yaml_text: str, name: str | None = None) -> Architect
     ai_consumers: list[str] = []
     env_maps: dict[str, dict[str, str]] = {}
 
+    def _next_service_id(raw_name: str) -> str:
+        candidate = f"{raw_name}-service" if raw_name in seen_nodes else raw_name
+        suffix = 2
+        while candidate in seen_nodes:
+            candidate = f"{raw_name}-{suffix}"
+            suffix += 1
+        return candidate
+
+    svc_id_map: dict[str, str] = {}
     for svc_name, raw_cfg in services.items():
+        svc_key = str(svc_name)
+        svc_id = _next_service_id(svc_key)
+        svc_id_map[svc_key] = svc_id
         svc_cfg = raw_cfg if isinstance(raw_cfg, dict) else {}
         image = str(svc_cfg.get("image", ""))
         ports = svc_cfg.get("ports") or []
         is_public = bool(ports)
-        kind = infer_node_kind(svc_name, image)
+        kind = infer_node_kind(svc_key, image)
         replicas = _extract_replicas(svc_cfg)
         env_raw = svc_cfg.get("environment")
         env_text = _extract_env_text(env_raw)
         env_dict = _extract_env_dict(env_raw)
-        env_maps[svc_name] = env_dict
+        env_maps[svc_key] = env_dict
 
         config = _default_config_for_kind(kind, is_public=is_public, replicas=replicas)
         if env_dict.get("AUTH_REQUIRED", "").lower() == "false" or env_dict.get("DISABLE_AUTH", "").lower() == "true":
@@ -189,13 +201,13 @@ def parse_compose_to_graph(yaml_text: str, name: str | None = None) -> Architect
 
         nodes.append(
             ArchNode(
-                id=svc_name,
-                label=svc_name,
+                id=svc_id,
+                label=svc_key,
                 kind=kind,
                 config=config,
             )
         )
-        seen_nodes.add(svc_name)
+        seen_nodes.add(svc_id)
 
         if is_public:
             public_edge_kind = "sync_http"
@@ -205,36 +217,47 @@ def parse_compose_to_graph(yaml_text: str, name: str | None = None) -> Architect
                 public_edge_kind = "cache_lookup"
             edges.append(
                 ArchEdge(
-                    id=f"internet->{svc_name}",
+                    id=f"internet->{svc_id}",
                     source="internet",
-                    target=svc_name,
+                    target=svc_id,
                     kind=public_edge_kind,
                     timeout_ms=None,
                 )
             )
 
         if kind == "api_service" and any(token in env_text for token in ("openai", "anthropic", "llm", "gemini")):
-            ai_consumers.append(svc_name)
+            ai_consumers.append(svc_key)
 
     def _timeout_from_env(source: str, target: str) -> int | None:
         key = f"{target.upper().replace('-', '_')}_TIMEOUT_MS"
-        raw_val = env_maps.get(source, {}).get(key)
-        if raw_val and raw_val.isdigit():
-            return max(50, int(raw_val))
+        raw_val = env_maps.get(source, {}).get(key, "").strip()
+        if raw_val and raw_val.isascii() and raw_val.isdigit():
+            try:
+                return max(50, int(raw_val))
+            except ValueError:
+                return None
         return None
 
+    seen_edges: set[str] = {e.id for e in edges}
+
     for svc_name, raw_cfg in services.items():
+        svc_key = str(svc_name)
+        src_id = svc_id_map[svc_key]
         svc_cfg = raw_cfg if isinstance(raw_cfg, dict) else {}
         depends_on = svc_cfg.get("depends_on") or []
         if isinstance(depends_on, dict):
-            dep_names = list(depends_on.keys())
+            raw_deps = [str(k) for k in depends_on.keys()]
         elif isinstance(depends_on, list):
-            dep_names = [str(d) for d in depends_on]
+            raw_deps = [str(d) for d in depends_on]
         else:
-            dep_names = []
+            raw_deps = []
+        dep_names = list(dict.fromkeys(raw_deps))
         for dep in dep_names:
-            if dep in services:
-                dep_kind = infer_node_kind(dep, str((services[dep] or {}).get("image", "")))
+            if dep in svc_id_map and dep != svc_key:
+                dst_id = svc_id_map[dep]
+                dep_raw = services.get(dep)
+                dep_cfg = dep_raw if isinstance(dep_raw, dict) else {}
+                dep_kind = infer_node_kind(dep, str(dep_cfg.get("image", "")))
                 edge_kind = "sync_http"
                 if dep_kind == "database":
                     edge_kind = "db_query"
@@ -243,15 +266,18 @@ def parse_compose_to_graph(yaml_text: str, name: str | None = None) -> Architect
                 elif dep_kind == "queue":
                     edge_kind = "async_queue"
 
-                edges.append(
-                    ArchEdge(
-                        id=f"{svc_name}->{dep}",
-                        source=svc_name,
-                        target=dep,
-                        kind=edge_kind,
-                        timeout_ms=_timeout_from_env(svc_name, dep),
+                edge_id = f"{src_id}->{dst_id}"
+                if edge_id not in seen_edges:
+                    seen_edges.add(edge_id)
+                    edges.append(
+                        ArchEdge(
+                            id=edge_id,
+                            source=src_id,
+                            target=dst_id,
+                            kind=edge_kind,
+                            timeout_ms=_timeout_from_env(svc_key, dep),
+                        )
                     )
-                )
 
     if ai_consumers and "openai-llm" not in seen_nodes:
         nodes.append(
@@ -262,16 +288,20 @@ def parse_compose_to_graph(yaml_text: str, name: str | None = None) -> Architect
                 config=_default_config_for_kind("external_ai", is_public=False),
             )
         )
-        for caller in ai_consumers:
-            edges.append(
-                ArchEdge(
-                    id=f"{caller}->openai-llm",
-                    source=caller,
-                    target="openai-llm",
-                    kind="sync_http",
-                    timeout_ms=_timeout_from_env(caller, "openai-llm"),
+        for caller_key in ai_consumers:
+            caller_id = svc_id_map[caller_key]
+            edge_id = f"{caller_id}->openai-llm"
+            if edge_id not in seen_edges:
+                seen_edges.add(edge_id)
+                edges.append(
+                    ArchEdge(
+                        id=edge_id,
+                        source=caller_id,
+                        target="openai-llm",
+                        kind="sync_http",
+                        timeout_ms=_timeout_from_env(caller_key, "openai-llm"),
+                    )
                 )
-            )
 
     _layout_nodes_by_depth(nodes, edges)
     return ArchitectureGraph(
@@ -301,42 +331,80 @@ def _default_port_for_kind(kind: NodeKind) -> str | None:
     }.get(kind)
 
 
-def graph_to_compose_yaml(graph: ArchitectureGraph, hardened: bool = True) -> str:
+def _preserve_env_map(env_raw: Any) -> dict[str, str]:
+    """Preserve original environment variable names and values from dict or list."""
+    parsed: dict[str, str] = {}
+    if isinstance(env_raw, dict):
+        for k, v in env_raw.items():
+            parsed[str(k)] = "" if v is None else str(v)
+    elif isinstance(env_raw, list):
+        for item in env_raw:
+            raw = str(item)
+            if "=" in raw:
+                k, v = raw.split("=", 1)
+                parsed[k.strip()] = v.strip()
+            else:
+                parsed[raw.strip()] = ""
+    return parsed
+
+
+def graph_to_compose_yaml(
+    graph: ArchitectureGraph,
+    hardened: bool = True,
+    original_services: dict[str, Any] | None = None,
+) -> str:
     """Serialize an ArchitectureGraph back into a docker-compose.yml document."""
     node_map = {n.id: n for n in graph.nodes}
     outgoing: dict[str, list[ArchEdge]] = defaultdict(list)
     for edge in graph.edges:
         outgoing[edge.source].append(edge)
 
+    orig_map = original_services if isinstance(original_services, dict) else {}
     services: dict[str, Any] = {}
     for node in graph.nodes:
         if node.kind in ("internet", "external_ai", "external_api"):
             continue
 
-        svc: dict[str, Any] = {
-            "image": _default_image_for_kind(node.kind),
-            "restart": "unless-stopped",
-        }
+        raw_orig = orig_map.get(node.id) or orig_map.get(node.label)
+        orig_svc = raw_orig if isinstance(raw_orig, dict) else {}
+
+        svc: dict[str, Any] = {}
+        if "build" in orig_svc:
+            svc["build"] = orig_svc["build"]
+        if "image" in orig_svc:
+            svc["image"] = orig_svc["image"]
+        elif "build" not in orig_svc:
+            svc["image"] = _default_image_for_kind(node.kind)
+        for passthrough_key in ("command", "entrypoint", "volumes", "working_dir"):
+            if passthrough_key in orig_svc:
+                svc[passthrough_key] = orig_svc[passthrough_key]
+        svc["restart"] = orig_svc.get("restart", "unless-stopped")
 
         if node.config.is_public:
-            port_mapping = _default_port_for_kind(node.kind)
-            if port_mapping:
+            port_mapping = orig_svc.get("ports") or _default_port_for_kind(node.kind)
+            if isinstance(port_mapping, list):
+                svc["ports"] = port_mapping
+            elif port_mapping:
                 svc["ports"] = [port_mapping]
             elif node.kind == "database":
                 svc["ports"] = ["5432:5432"]
             elif node.kind == "cache":
                 svc["ports"] = ["6379:6379"]
 
-        deps = [
-            edge.target
-            for edge in outgoing.get(node.id, [])
-            if edge.target in node_map and node_map[edge.target].kind not in ("internet", "external_ai", "external_api")
-        ]
+        deps = list(
+            dict.fromkeys(
+                edge.target
+                for edge in outgoing.get(node.id, [])
+                if edge.target in node_map and node_map[edge.target].kind not in ("internet", "external_ai", "external_api")
+            )
+        )
         if deps:
             svc["depends_on"] = deps
 
-        env: dict[str, str] = {}
+        env: dict[str, str] = _preserve_env_map(orig_svc.get("environment"))
         if node.config.has_auth:
+            env.pop("AUTH_REQUIRED", None)
+            env.pop("DISABLE_AUTH", None)
             env["REQUIRE_AUTH"] = "true"
         if node.config.has_rate_limit or node.kind == "rate_limiter":
             env["RATE_LIMIT_RPS"] = str(node.config.max_rps)
@@ -348,10 +416,15 @@ def graph_to_compose_yaml(graph: ArchitectureGraph, hardened: bool = True) -> st
             svc["environment"] = env
 
         if node.config.replicas > 1:
-            svc["deploy"] = {"replicas": node.config.replicas}
+            deploy_cfg = dict(orig_svc["deploy"]) if isinstance(orig_svc.get("deploy"), dict) else {}
+            deploy_cfg["replicas"] = node.config.replicas
+            svc["deploy"] = deploy_cfg
 
-        if hardened and node.kind in ("api_service", "database", "cache", "rate_limiter", "load_balancer"):
-            svc["networks"] = ["public_edge" if node.config.is_public else "private_mesh"]
+        if hardened and node.kind in ("api_service", "database", "cache", "rate_limiter", "load_balancer", "worker", "queue"):
+            if node.config.is_public:
+                svc["networks"] = ["public_edge", "private_mesh"]
+            else:
+                svc["networks"] = ["private_mesh"]
 
         services[node.id] = svc
 
@@ -370,7 +443,16 @@ def export_hardened_compose(
     original_yaml: str | None = None,
 ) -> ComposeExportResponse:
     """Produce hardened docker-compose.yml and unified diff against baseline YAML."""
-    hardened_yaml = graph_to_compose_yaml(graph, hardened=True)
+    original_services: dict[str, Any] | None = None
+    if original_yaml and original_yaml.strip():
+        try:
+            parsed_orig = yaml.safe_load(original_yaml)
+            if isinstance(parsed_orig, dict) and isinstance(parsed_orig.get("services"), dict):
+                original_services = parsed_orig["services"]
+        except yaml.YAMLError:
+            original_services = None
+
+    hardened_yaml = graph_to_compose_yaml(graph, hardened=True, original_services=original_services)
     baseline_yaml = original_yaml.strip() + "\n" if original_yaml and original_yaml.strip() else graph_to_compose_yaml(graph, hardened=False)
 
     diff_lines = list(

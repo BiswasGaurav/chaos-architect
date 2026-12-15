@@ -140,7 +140,7 @@ body {
   background: var(--bg-canvas);
   color: var(--text-body);
   font-family: var(--font-sans);
-  line-height: 1.5;
+  line-height: 1.6;
 }
 
 .font-editorial {
@@ -256,6 +256,18 @@ body {
 
 .react-flow__attribution a {
   color: var(--text-muted) !important;
+}
+
+.react-flow__edges {
+  z-index: 1;
+}
+
+.react-flow__edgelabel-renderer {
+  z-index: 2;
+}
+
+.react-flow__nodes {
+  z-index: 3;
 }
 
 @media (prefers-reduced-motion: no-preference) {

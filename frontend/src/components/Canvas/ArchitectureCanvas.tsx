@@ -63,15 +63,68 @@ function CanvasInner() {
   const graphVersion = useArchitectStore((s) => s.graphVersion);
   const nodes = useArchitectStore((s) => s.nodes);
 
+  const scheduleFitView = useCallback(
+    (delayMs: number) => {
+      const el = wrapperRef.current;
+      if (!el || el.clientWidth === 0 || el.clientHeight === 0) return undefined;
+      const reducedMotion =
+        typeof window !== "undefined" &&
+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      return window.setTimeout(() => {
+        const currentEl = wrapperRef.current;
+        if (!currentEl || currentEl.clientWidth === 0 || currentEl.clientHeight === 0) {
+          return;
+        }
+        fittedVersionRef.current = graphVersion;
+        void fitView({
+          padding: 0.14,
+          maxZoom: 0.94,
+          duration: reducedMotion ? 0 : 180,
+        });
+      }, delayMs);
+    },
+    [fitView, graphVersion]
+  );
+
   useEffect(() => {
     if (!nodesInitialized || graphVersion === 0) return;
     if (fittedVersionRef.current === graphVersion) return;
-    fittedVersionRef.current = graphVersion;
-    const timer = window.setTimeout(() => {
-      void fitView({ padding: "14%", maxZoom: 0.94, duration: 180 });
-    }, 30);
+    const timer = scheduleFitView(50);
+    if (timer === undefined) return;
     return () => window.clearTimeout(timer);
-  }, [nodesInitialized, graphVersion, fitView]);
+  }, [nodesInitialized, graphVersion, scheduleFitView]);
+
+  useEffect(() => {
+    const el = wrapperRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let lastW = el.clientWidth;
+    let lastH = el.clientHeight;
+    let timer: number | undefined;
+    const observer = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (!rect) return;
+      const w = Math.round(rect.width);
+      const h = Math.round(rect.height);
+      if (w === 0 || h === 0) {
+        lastW = w;
+        lastH = h;
+        return;
+      }
+      const becameVisible = lastW === 0 || lastH === 0;
+      const resizedSignificantly =
+        Math.abs(w - lastW) > 12 || Math.abs(h - lastH) > 12;
+      lastW = w;
+      lastH = h;
+      if (!becameVisible && !resizedSignificantly) return;
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = scheduleFitView(70);
+    });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [scheduleFitView]);
   const edges = useArchitectStore((s) => s.edges);
   const onNodesChange = useArchitectStore((s) => s.onNodesChange);
   const onEdgesChange = useArchitectStore((s) => s.onEdgesChange);
@@ -126,8 +179,8 @@ function CanvasInner() {
         onDragOver={onDragOver}
         onDrop={onDrop}
         fitView
-        fitViewOptions={{ padding: "14%", maxZoom: 0.94 }}
-        minZoom={0.35}
+        fitViewOptions={{ padding: 0.14, maxZoom: 0.94 }}
+        minZoom={0.18}
         maxZoom={1.7}
         deleteKeyCode={["Backspace", "Delete"]}
       >
@@ -141,6 +194,7 @@ function CanvasInner() {
         <Controls position="bottom-right" showInteractive={false} />
         <MiniMap<ArchitectNode>
           position="top-left"
+          className="!hidden sm:!block"
           pannable
           zoomable
           style={{ width: 144, height: 94 }}

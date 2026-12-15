@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   CheckCircle,
   Lightning,
@@ -14,13 +14,13 @@ import { fetchSimulationById } from "@/lib/api";
 import { useArchitectStore } from "@/store/useArchitectStore";
 import type { EdgeKind, FindingSeverity } from "@/types/chaos";
 
-type InspectorTab = "findings" | "red_team" | "editor";
-
 interface NumericInputProps {
+  id?: string;
   value: number | null;
   min?: number;
   max?: number;
   step?: number;
+  integer?: boolean;
   allowNull?: boolean;
   placeholder?: string;
   onCommit: (next: number | null) => void;
@@ -28,10 +28,12 @@ interface NumericInputProps {
 }
 
 function NumericInput({
+  id,
   value,
   min,
   max,
   step = 1,
+  integer = false,
   allowNull = false,
   placeholder,
   onCommit,
@@ -39,6 +41,13 @@ function NumericInput({
 }: NumericInputProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const displayed = draft !== null ? draft : value === null ? "" : String(value);
+
+  function normalizeNumber(parsed: number): number {
+    let clamped = integer ? Math.round(parsed) : parsed;
+    if (min !== undefined) clamped = Math.max(min, clamped);
+    if (max !== undefined) clamped = Math.min(max, clamped);
+    return clamped;
+  }
 
   function commitRaw(raw: string) {
     const trimmed = raw.trim();
@@ -52,15 +61,14 @@ function NumericInput({
     }
     const parsed = Number(trimmed);
     if (!Number.isFinite(parsed)) return;
-    let clamped = parsed;
-    if (min !== undefined) clamped = Math.max(min, clamped);
-    if (max !== undefined) clamped = Math.min(max, clamped);
-    onCommit(clamped);
+    onCommit(normalizeNumber(parsed));
   }
 
   return (
     <input
+      id={id}
       type="number"
+      inputMode={integer ? "numeric" : "decimal"}
       min={min}
       max={max}
       step={step}
@@ -77,16 +85,22 @@ function NumericInput({
         }
         const parsed = Number(trimmed);
         if (trimmed !== "" && Number.isFinite(parsed)) {
+          if (integer && !Number.isInteger(parsed)) {
+            return;
+          }
           if (min === undefined || parsed >= min) {
             onCommit(max !== undefined ? Math.min(max, parsed) : parsed);
           }
         }
       }}
-      onBlur={() => {
-        if (draft !== null) {
-          commitRaw(draft);
-          setDraft(null);
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.currentTarget.blur();
         }
+      }}
+      onBlur={(e) => {
+        commitRaw(e.currentTarget.value);
+        setDraft(null);
       }}
       className={className}
     />
@@ -101,12 +115,14 @@ const SEVERITY_PILL: Record<FindingSeverity, { bg: string; fg: string }> = {
 };
 
 export function FindingsList() {
-  const [activeTab, setActiveTab] = useState<InspectorTab>("findings");
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const historyReqSeqRef = useRef(0);
 
   const nodes = useArchitectStore((s) => s.nodes);
   const edges = useArchitectStore((s) => s.edges);
   const selectedNodeId = useArchitectStore((s) => s.selectedNodeId);
   const selectedEdgeId = useArchitectStore((s) => s.selectedEdgeId);
+  const inspectorTab = useArchitectStore((s) => s.inspectorTab);
   const targetNodeId = useArchitectStore((s) => s.targetNodeId);
 
   const findings = useArchitectStore((s) => s.findings);
@@ -122,6 +138,7 @@ export function FindingsList() {
   const streamError = useArchitectStore((s) => s.streamError);
   const recentSimulations = useArchitectStore((s) => s.recentSimulations);
 
+  const setInspectorTab = useArchitectStore((s) => s.setInspectorTab);
   const highlightNodes = useArchitectStore((s) => s.highlightNodes);
   const setTargetNodeId = useArchitectStore((s) => s.setTargetNodeId);
   const applyPatch = useArchitectStore((s) => s.applyPatch);
@@ -134,15 +151,16 @@ export function FindingsList() {
   const selectedNode = nodes.find((n) => n.id === selectedNodeId) ?? null;
   const selectedEdge = edges.find((e) => e.id === selectedEdgeId) ?? null;
 
-  const effectiveTab: InspectorTab =
-    selectedNode || selectedEdge ? "editor" : activeTab;
-
   const activeTick =
     activeTickIndex >= 0 ? ticks[activeTickIndex] ?? null : null;
 
+  const internetIds = new Set(
+    nodes.filter((n) => n.data.kind === "internet").map((n) => n.id)
+  );
+
   const sortedNodeMetrics = activeTick
     ? Object.values(activeTick.metrics)
-        .filter((m) => m.node_id !== "internet")
+        .filter((m) => !internetIds.has(m.node_id))
         .sort((a, b) => {
           const rank = { crashed: 0, degraded: 1, healthy: 2 };
           if (rank[a.status] !== rank[b.status]) {
@@ -153,13 +171,22 @@ export function FindingsList() {
     : [];
 
   return (
-    <aside className="w-full lg:w-[360px] shrink-0 border-l border-[var(--border-hairline)] bg-[var(--bg-surface)] flex flex-col h-full">
-      <div className="px-4 pt-3 border-b border-[var(--border-hairline)] flex items-center gap-4">
+    <aside
+      aria-label="Architecture Inspector"
+      className="w-full lg:w-[360px] shrink-0 border-l border-[var(--border-hairline)] bg-[var(--bg-surface)] flex flex-col h-full"
+    >
+      <div
+        role="tablist"
+        aria-label="Inspector panels"
+        className="px-3 pt-2.5 border-b border-[var(--border-hairline)] flex items-center gap-2.5 overflow-x-auto"
+      >
         <button
           type="button"
-          onClick={() => setActiveTab("findings")}
-          className={`pb-2.5 text-[12px] font-medium border-b-2 transition-colors cursor-pointer flex items-center gap-1.5 ${
-            effectiveTab === "findings"
+          role="tab"
+          aria-selected={inspectorTab === "findings"}
+          onClick={() => setInspectorTab("findings")}
+          className={`pb-2.5 text-[11.5px] font-medium border-b-2 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+            inspectorTab === "findings"
               ? "border-[var(--text-primary)] text-[var(--text-primary)]"
               : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]"
           }`}
@@ -175,9 +202,11 @@ export function FindingsList() {
 
         <button
           type="button"
-          onClick={() => setActiveTab("red_team")}
-          className={`pb-2.5 text-[12px] font-medium border-b-2 transition-colors cursor-pointer flex items-center gap-1.5 ${
-            effectiveTab === "red_team"
+          role="tab"
+          aria-selected={inspectorTab === "red_team"}
+          onClick={() => setInspectorTab("red_team")}
+          className={`pb-2.5 text-[11.5px] font-medium border-b-2 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+            inspectorTab === "red_team"
               ? "border-[var(--text-primary)] text-[var(--text-primary)]"
               : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]"
           }`}
@@ -193,9 +222,11 @@ export function FindingsList() {
 
         <button
           type="button"
-          onClick={() => setActiveTab("editor")}
-          className={`pb-2.5 text-[12px] font-medium border-b-2 transition-colors cursor-pointer flex items-center gap-1.5 ${
-            effectiveTab === "editor"
+          role="tab"
+          aria-selected={inspectorTab === "editor"}
+          onClick={() => setInspectorTab("editor")}
+          className={`pb-2.5 text-[11.5px] font-medium border-b-2 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+            inspectorTab === "editor"
               ? "border-[var(--text-primary)] text-[var(--text-primary)]"
               : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]"
           }`}
@@ -212,7 +243,7 @@ export function FindingsList() {
           </div>
         )}
 
-        {effectiveTab === "findings" && (
+        {inspectorTab === "findings" && (
           <>
             {resilienceScore !== null && (
               <div className="surface-card p-3.5 flex items-center justify-between">
@@ -389,7 +420,7 @@ export function FindingsList() {
           </>
         )}
 
-        {effectiveTab === "red_team" && (
+        {inspectorTab === "red_team" && (
           <>
             {executiveSummary ? (
               <div className="surface-card p-3.5 space-y-1.5">
@@ -510,7 +541,7 @@ export function FindingsList() {
           </>
         )}
 
-        {effectiveTab === "editor" && (
+        {inspectorTab === "editor" && (
           <div className="space-y-4">
             {selectedNode ? (
               <div className="surface-card p-3.5 space-y-3">
@@ -535,10 +566,14 @@ export function FindingsList() {
                 </div>
 
                 <div>
-                  <label className="block font-mono text-[10px] uppercase text-[var(--text-muted)] mb-1">
+                  <label
+                    htmlFor="node-label-input"
+                    className="block font-mono text-[10px] uppercase text-[var(--text-muted)] mb-1"
+                  >
                     Label
                   </label>
                   <input
+                    id="node-label-input"
                     type="text"
                     value={selectedNode.data.label}
                     onChange={(e) =>
@@ -550,10 +585,15 @@ export function FindingsList() {
 
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block font-mono text-[10px] uppercase text-[var(--text-muted)] mb-1">
+                    <label
+                      htmlFor="node-max-rps-input"
+                      className="block font-mono text-[10px] uppercase text-[var(--text-muted)] mb-1"
+                    >
                       Max RPS / Replica
                     </label>
                     <NumericInput
+                      id="node-max-rps-input"
+                      integer
                       min={1}
                       value={selectedNode.data.config.max_rps}
                       onCommit={(val) =>
@@ -565,10 +605,15 @@ export function FindingsList() {
                     />
                   </div>
                   <div>
-                    <label className="block font-mono text-[10px] uppercase text-[var(--text-muted)] mb-1">
+                    <label
+                      htmlFor="node-replicas-input"
+                      className="block font-mono text-[10px] uppercase text-[var(--text-muted)] mb-1"
+                    >
                       Replicas
                     </label>
                     <NumericInput
+                      id="node-replicas-input"
+                      integer
                       min={1}
                       max={32}
                       value={selectedNode.data.config.replicas}
@@ -584,10 +629,15 @@ export function FindingsList() {
 
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block font-mono text-[10px] uppercase text-[var(--text-muted)] mb-1">
+                    <label
+                      htmlFor="node-latency-input"
+                      className="block font-mono text-[10px] uppercase text-[var(--text-muted)] mb-1"
+                    >
                       Latency (ms)
                     </label>
                     <NumericInput
+                      id="node-latency-input"
+                      integer
                       min={0}
                       value={selectedNode.data.config.latency_ms}
                       onCommit={(val) =>
@@ -599,10 +649,14 @@ export function FindingsList() {
                     />
                   </div>
                   <div>
-                    <label className="block font-mono text-[10px] uppercase text-[var(--text-muted)] mb-1">
+                    <label
+                      htmlFor="node-cost-input"
+                      className="block font-mono text-[10px] uppercase text-[var(--text-muted)] mb-1"
+                    >
                       Cost / 1k Calls ($)
                     </label>
                     <NumericInput
+                      id="node-cost-input"
                       min={0}
                       step={0.5}
                       value={selectedNode.data.config.cost_per_1k_calls}
@@ -704,6 +758,7 @@ export function FindingsList() {
                   <button
                     type="button"
                     onClick={deleteSelected}
+                    aria-label="Delete selected edge"
                     className="h-7 px-2 rounded-[5px] border border-[var(--pastel-red-border)] bg-[var(--pastel-red-bg)] text-[var(--pastel-red-fg)] text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
                   >
                     <Trash size={12} weight="bold" />
@@ -712,10 +767,14 @@ export function FindingsList() {
                 </div>
 
                 <div>
-                  <label className="block font-mono text-[10px] uppercase text-[var(--text-muted)] mb-1">
+                  <label
+                    htmlFor="edge-kind-select"
+                    className="block font-mono text-[10px] uppercase text-[var(--text-muted)] mb-1"
+                  >
                     Protocol / Kind
                   </label>
                   <select
+                    id="edge-kind-select"
                     value={selectedEdge.data?.kind ?? "sync_http"}
                     onChange={(e) =>
                       updateEdgeData(selectedEdge.id, {
@@ -733,10 +792,15 @@ export function FindingsList() {
 
                 <div className="grid grid-cols-3 gap-2">
                   <div>
-                    <label className="block font-mono text-[10px] uppercase text-[var(--text-muted)] mb-1">
+                    <label
+                      htmlFor="edge-timeout-input"
+                      className="block font-mono text-[10px] uppercase text-[var(--text-muted)] mb-1"
+                    >
                       Timeout (ms)
                     </label>
                     <NumericInput
+                      id="edge-timeout-input"
+                      integer
                       min={50}
                       allowNull
                       placeholder="None"
@@ -750,10 +814,15 @@ export function FindingsList() {
                     />
                   </div>
                   <div>
-                    <label className="block font-mono text-[10px] uppercase text-[var(--text-muted)] mb-1">
+                    <label
+                      htmlFor="edge-retries-input"
+                      className="block font-mono text-[10px] uppercase text-[var(--text-muted)] mb-1"
+                    >
                       Retries
                     </label>
                     <NumericInput
+                      id="edge-retries-input"
+                      integer
                       min={0}
                       max={10}
                       value={selectedEdge.data?.retries ?? 0}
@@ -766,10 +835,14 @@ export function FindingsList() {
                     />
                   </div>
                   <div>
-                    <label className="block font-mono text-[10px] uppercase text-[var(--text-muted)] mb-1">
+                    <label
+                      htmlFor="edge-multiplier-input"
+                      className="block font-mono text-[10px] uppercase text-[var(--text-muted)] mb-1"
+                    >
                       Multiplier
                     </label>
                     <NumericInput
+                      id="edge-multiplier-input"
                       min={0.1}
                       step={0.1}
                       value={selectedEdge.data?.traffic_multiplier ?? 1}
@@ -795,18 +868,33 @@ export function FindingsList() {
                 <div className="font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-muted)] mb-2">
                   Recent Run History
                 </div>
+                {historyError && (
+                  <div className="mb-2 rounded-[6px] border border-[var(--pastel-red-border)] bg-[var(--pastel-red-bg)] px-2.5 py-1.5 text-[11px] text-[var(--pastel-red-fg)]">
+                    {historyError}
+                  </div>
+                )}
                 <div className="border border-[var(--border-hairline)] rounded-[8px] divide-y divide-[var(--border-hairline)] overflow-hidden">
                   {recentSimulations.slice(0, 6).map((sim) => (
                     <button
                       key={sim.id}
                       type="button"
                       onClick={() => {
+                        setHistoryError(null);
+                        historyReqSeqRef.current += 1;
+                        const reqSeq = historyReqSeqRef.current;
                         void fetchSimulationById(sim.id)
                           .then((res) => {
+                            if (historyReqSeqRef.current !== reqSeq) return;
                             loadSimulationResult(res);
-                            setActiveTab("findings");
                           })
-                          .catch(() => {});
+                          .catch((err) => {
+                            if (historyReqSeqRef.current !== reqSeq) return;
+                            setHistoryError(
+                              err instanceof Error
+                                ? err.message
+                                : "Failed to load past simulation run."
+                            );
+                          });
                       }}
                       className="w-full text-left px-3 py-2 bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] flex items-center justify-between gap-2 text-[11.5px] cursor-pointer"
                     >

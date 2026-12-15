@@ -112,6 +112,7 @@ function syncMetricsIntoFlow(
 }
 
 export type ThemeMode = "light" | "beige" | "dark";
+export type InspectorTab = "findings" | "red_team" | "editor";
 
 export interface ArchitectState {
   theme: ThemeMode;
@@ -124,6 +125,7 @@ export interface ArchitectState {
   edges: ArchitectEdge[];
   selectedNodeId: string | null;
   selectedEdgeId: string | null;
+  inspectorTab: InspectorTab;
   highlightedNodeIds: string[];
 
   scenario: ScenarioType;
@@ -174,6 +176,7 @@ export interface ArchitectState {
   onConnect: (connection: Connection) => void;
   selectNode: (nodeId: string | null) => void;
   selectEdge: (edgeId: string | null) => void;
+  setInspectorTab: (tab: InspectorTab) => void;
   highlightNodes: (nodeIds: string[]) => void;
 
   addNodeFromPalette: (kind: NodeKind, position?: { x: number; y: number }) => void;
@@ -224,6 +227,7 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
   edges: [],
   selectedNodeId: null,
   selectedEdgeId: null,
+  inspectorTab: "findings",
   highlightedNodeIds: [],
 
   scenario: "traffic_spike",
@@ -287,6 +291,7 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
       edges: toFlowEdges(graph.edges),
       selectedNodeId: null,
       selectedEdgeId: null,
+      inspectorTab: "findings",
       highlightedNodeIds: [],
       simulationId: null,
       isStreaming: false,
@@ -371,7 +376,15 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
     else if (targetNode?.data.kind === "queue") kind = "async_queue";
 
     const id = `${connection.source}->${connection.target}`;
-    if (edges.some((e) => e.id === id)) return;
+    if (
+      edges.some(
+        (e) =>
+          (e.source === connection.source && e.target === connection.target) ||
+          e.id === id
+      )
+    ) {
+      return;
+    }
 
     const newEdge: ArchitectEdge = {
       id,
@@ -389,16 +402,20 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
   },
 
   selectNode: (nodeId) =>
-    set({
+    set((state) => ({
       selectedNodeId: nodeId,
       selectedEdgeId: null,
-    }),
+      inspectorTab: nodeId ? "editor" : state.inspectorTab,
+    })),
 
   selectEdge: (edgeId) =>
-    set({
+    set((state) => ({
       selectedEdgeId: edgeId,
       selectedNodeId: null,
-    }),
+      inspectorTab: edgeId ? "editor" : state.inspectorTab,
+    })),
+
+  setInspectorTab: (inspectorTab) => set({ inspectorTab }),
 
   highlightNodes: (nodeIds) =>
     set((state) => {
@@ -429,9 +446,28 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
       newId = `${prefix}-${idx}`;
     }
 
-    const fallbackX = 240 + (get().nodes.length % 3) * 240;
-    const fallbackY = 120 + Math.floor(get().nodes.length / 3) * 140;
-    const pos = position ?? { x: fallbackX, y: fallbackY };
+    const existingNodes = get().nodes;
+    let pos = position;
+    if (!pos) {
+      let slot = 0;
+      let candidate = { x: 80, y: 80 };
+      const collides = (x: number, y: number) =>
+        existingNodes.some(
+          (n) => Math.abs(n.position.x - x) < 250 && Math.abs(n.position.y - y) < 125
+        );
+      while (slot < 100) {
+        const col = slot % 4;
+        const row = Math.floor(slot / 4);
+        const cx = 60 + col * 280;
+        const cy = 80 + row * 150;
+        if (!collides(cx, cy)) {
+          candidate = { x: cx, y: cy };
+          break;
+        }
+        slot += 1;
+      }
+      pos = candidate;
+    }
 
     const newNode: ArchitectNode = {
       id: newId,
@@ -447,6 +483,7 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
       nodes: [...state.nodes, newNode],
       selectedNodeId: newId,
       selectedEdgeId: null,
+      inspectorTab: "editor",
     }));
   },
 
@@ -659,6 +696,9 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
       return {
         graphVersion: result.graph ? state.graphVersion + 1 : state.graphVersion,
         graphName: result.graph?.name ?? result.graph_name,
+        projectId: result.project_id ?? null,
+        composeYaml: result.graph ? null : state.composeYaml,
+        targetNodeId: null,
         simulationId: null,
         isStreaming: false,
         currentStage: "complete",
@@ -667,6 +707,7 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
         baseRps: result.base_rps,
         selectedNodeId: null,
         selectedEdgeId: null,
+        inspectorTab: "findings",
         findings: result.findings ?? [],
         ticks,
         activeTickIndex: lastIndex,
@@ -778,8 +819,12 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
               }
             : node
         );
+        const internetIds = new Set(
+          nextNodes.filter((n) => n.data.kind === "internet").map((n) => n.id)
+        );
         nextEdges = nextEdges.filter(
-          (edge) => !(edge.source === "internet" && edge.target === patch.target_id)
+          (edge) =>
+            !(internetIds.has(edge.source) && edge.target === patch.target_id)
         );
       } else if (patch.action === "insert_node_before") {
         const targetNode = nextNodes.find((n) => n.id === patch.target_id);
@@ -834,28 +879,51 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
           };
           nextNodes = [...nextNodes, insertedNode];
 
+          const usedEdgeIds = new Set(
+            nextEdges
+              .filter((edge) => edge.target !== targetNode.id)
+              .map((edge) => edge.id)
+          );
+          let nextSelectedEdgeId = state.selectedEdgeId;
+
           if (incoming.length > 0) {
-            nextEdges = nextEdges.map((edge) =>
-              edge.target === targetNode.id
-                ? {
-                    ...edge,
-                    id: `${edge.source}->${newId}`,
-                    target: newId,
-                    data: {
-                      kind: edge.data?.kind ?? "sync_http",
-                      timeout_ms: edge.data?.timeout_ms ?? 3000,
-                      retries: edge.data?.retries ?? 0,
-                      traffic_multiplier: edge.data?.traffic_multiplier ?? 1,
-                    },
-                  }
-                : edge
-            );
+            nextEdges = nextEdges.map((edge) => {
+              if (edge.target !== targetNode.id) return edge;
+              let rewrittenId = `${edge.source}->${newId}`;
+              let suffix = 2;
+              while (usedEdgeIds.has(rewrittenId)) {
+                rewrittenId = `${edge.source}->${newId}-${suffix}`;
+                suffix += 1;
+              }
+              usedEdgeIds.add(rewrittenId);
+              if (nextSelectedEdgeId === edge.id) {
+                nextSelectedEdgeId = rewrittenId;
+              }
+              return {
+                ...edge,
+                id: rewrittenId,
+                target: newId,
+                data: {
+                  kind: edge.data?.kind ?? "sync_http",
+                  timeout_ms: edge.data?.timeout_ms ?? 3000,
+                  retries: edge.data?.retries ?? 0,
+                  traffic_multiplier: edge.data?.traffic_multiplier ?? 1,
+                },
+              };
+            });
+          }
+
+          let forwardId = `${newId}->${targetNode.id}`;
+          let fwdSuffix = 2;
+          while (usedEdgeIds.has(forwardId)) {
+            forwardId = `${newId}->${targetNode.id}-${fwdSuffix}`;
+            fwdSuffix += 1;
           }
 
           nextEdges = [
             ...nextEdges,
             {
-              id: `${newId}->${targetNode.id}`,
+              id: forwardId,
               source: newId,
               target: targetNode.id,
               type: "trafficEdge",
@@ -867,6 +935,16 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
               },
             },
           ];
+
+          return {
+            graphVersion: bumpGraphVersion
+              ? state.graphVersion + 1
+              : state.graphVersion,
+            nodes: nextNodes,
+            edges: nextEdges,
+            selectedEdgeId: nextSelectedEdgeId,
+            appliedPatchIds: [...state.appliedPatchIds, patch.id],
+          };
         }
       }
 
@@ -874,6 +952,10 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
         graphVersion: bumpGraphVersion ? state.graphVersion + 1 : state.graphVersion,
         nodes: nextNodes,
         edges: nextEdges,
+        selectedEdgeId:
+          state.selectedEdgeId && nextEdges.some((e) => e.id === state.selectedEdgeId)
+            ? state.selectedEdgeId
+            : null,
         appliedPatchIds: [...state.appliedPatchIds, patch.id],
       };
     }),

@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from uuid import uuid4
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from sqlmodel import Field, SQLModel
 from app.models.graph import ArchitectureGraph
 from app.models.simulation import ScenarioType
@@ -45,6 +45,15 @@ class ProjectCreateRequest(BaseModel):
     name: str
     graph: ArchitectureGraph
     compose_yaml: str | None = None
+
+    @field_validator("name")
+    @classmethod
+    def validate_non_empty_name(cls, value: str) -> str:
+        """Require a non-blank project name."""
+        trimmed = value.strip()
+        if not trimmed:
+            raise ValueError("Project name cannot be blank")
+        return trimmed
 
 
 class ProjectSummary(BaseModel):

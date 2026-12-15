@@ -48,3 +48,20 @@ def test_analyzer_clears_hardened_topology():
 
     findings = analyze_structure(graph)
     assert findings == []
+
+
+def test_analyzer_detects_exposure_from_secondary_internet_node():
+    graph = ArchitectureGraph(
+        name="Multi-Ingress Stack",
+        nodes=[
+            ArchNode(id="internet-1", label="Edge Ingress", kind="internet", config=NodeConfig(is_public=True)),
+            ArchNode(id="db", label="Postgres", kind="database", config=NodeConfig(is_public=False, replicas=1)),
+        ],
+        edges=[
+            ArchEdge(id="internet-1->db", source="internet-1", target="db", kind="db_query"),
+        ],
+    )
+    findings = analyze_structure(graph)
+    ids = {f.id for f in findings}
+    assert "exposed-db" in ids
+    assert "spof-db" in ids

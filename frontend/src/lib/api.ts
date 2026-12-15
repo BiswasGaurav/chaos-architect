@@ -13,8 +13,9 @@ import type {
   TemplateItem,
 } from "@/types/chaos";
 
-export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+export const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"
+).replace(/\/+$/, "");
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
@@ -94,7 +95,9 @@ export function fetchRecentSimulations(): Promise<SimulationSummary[]> {
 }
 
 export function fetchSimulationById(id: string): Promise<SimulationResult> {
-  return requestJson<SimulationResult>(`/api/simulations/${id}`);
+  return requestJson<SimulationResult>(
+    `/api/simulations/${encodeURIComponent(id)}`
+  );
 }
 
 export function fetchProjects(): Promise<ProjectSummary[]> {
@@ -114,11 +117,16 @@ export function saveProject(payload: {
 }
 
 export function loadProject(id: string): Promise<ProjectDetail> {
-  return requestJson<ProjectDetail>(`/api/projects/${id}`);
+  return requestJson<ProjectDetail>(
+    `/api/projects/${encodeURIComponent(id)}`
+  );
 }
 
 export function deleteProject(id: string): Promise<{ status: string; id: string }> {
-  return requestJson<{ status: string; id: string }>(`/api/projects/${id}`, {
-    method: "DELETE",
-  });
+  return requestJson<{ status: string; id: string }>(
+    `/api/projects/${encodeURIComponent(id)}`,
+    {
+      method: "DELETE",
+    }
+  );
 }

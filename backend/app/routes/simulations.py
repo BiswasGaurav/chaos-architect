@@ -90,17 +90,31 @@ def get_simulation(simulation_id: str, session: Session = Depends(get_session)) 
     )
 
 
+def _load_simulation_inputs(
+    simulation_id: str,
+    session: Session = Depends(get_session),
+) -> tuple[ArchitectureGraph, ScenarioType, int, str | None]:
+    """Validate and load simulation inputs before opening the SSE response stream."""
+    record = session.get(SimulationRunRecord, simulation_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Simulation not found")
+    return (
+        ArchitectureGraph.model_validate_json(record.graph_json),
+        cast(ScenarioType, record.scenario),
+        record.base_rps,
+        record.target_node_id,
+    )
+
+
 @router.get("/{simulation_id}/stream", response_class=EventSourceResponse)
-async def stream_simulation(simulation_id: str) -> AsyncIterable[ServerSentEvent]:
+async def stream_simulation(
+    simulation_id: str,
+    sim_inputs: tuple[ArchitectureGraph, ScenarioType, int, str | None] = Depends(
+        _load_simulation_inputs
+    ),
+) -> AsyncIterable[ServerSentEvent]:
     """Stream static findings, live cascade ticks, and red-team outputs over SSE."""
-    with Session(engine) as session:
-        record = session.get(SimulationRunRecord, simulation_id)
-        if record is None:
-            raise HTTPException(status_code=404, detail="Simulation not found")
-        graph = ArchitectureGraph.model_validate_json(record.graph_json)
-        scenario = cast(ScenarioType, record.scenario)
-        base_rps = record.base_rps
-        target_node_id = record.target_node_id
+    graph, scenario, base_rps, target_node_id = sim_inputs
 
     yield ServerSentEvent(event="stage_started", data={"stage": "static_analysis"})
 

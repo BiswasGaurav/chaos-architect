@@ -115,9 +115,9 @@ function ServiceNodeInner({ data, selected }: NodeProps<ArchitectNode>) {
         {!isInternet && (
           <div className="w-full h-[3px] bg-[var(--bg-subtle)] rounded-[2px] overflow-hidden">
             <div
-              className="h-full transition-all duration-200"
+              className="w-full h-full origin-left transition-transform duration-200 motion-reduce:transition-none"
               style={{
-                width: `${metric ? utilPct : 0}%`,
+                transform: `scaleX(${Math.max(0, Math.min(1, (metric ? utilPct : 0) / 100))})`,
                 background: statusStyle ? statusStyle.fg : "var(--border-strong)",
               }}
             />

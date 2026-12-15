@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Coffee,
   Export,
@@ -50,6 +50,7 @@ export default function ChaosArchitectPage() {
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [apiStatus, setApiStatus] = useState<"connecting" | "online" | "offline">("connecting");
   const [mobilePane, setMobilePane] = useState<MobilePane>("canvas");
+  const saveTimerRef = useRef<number | null>(null);
 
   const theme = useArchitectStore((s) => s.theme);
   const setTheme = useArchitectStore((s) => s.setTheme);
@@ -195,7 +196,19 @@ export default function ChaosArchitectPage() {
     setStreamError,
   ]);
 
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+      }
+    };
+  }, []);
+
   const handleSaveProject = useCallback(async () => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
     try {
       const saved = await saveProject({
         id: projectId,
@@ -206,10 +219,16 @@ export default function ChaosArchitectPage() {
       setProjectId(saved.id);
       await refreshPersistenceLists();
       setSaveNotice("Saved");
-      window.setTimeout(() => setSaveNotice(null), 1800);
+      saveTimerRef.current = window.setTimeout(() => {
+        setSaveNotice(null);
+        saveTimerRef.current = null;
+      }, 1800);
     } catch {
       setSaveNotice("Save failed");
-      window.setTimeout(() => setSaveNotice(null), 2200);
+      saveTimerRef.current = window.setTimeout(() => {
+        setSaveNotice(null);
+        saveTimerRef.current = null;
+      }, 2200);
     }
   }, [
     projectId,
@@ -222,9 +241,13 @@ export default function ChaosArchitectPage() {
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      const tag = (event.target as HTMLElement | null)?.tagName ?? "";
-      const isInput =
-        tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+      const targetEl =
+        event.target instanceof HTMLElement ? event.target : null;
+      const isInteractive = Boolean(
+        targetEl?.closest(
+          "input, textarea, select, button, a, [role='button'], [role='tab'], [contenteditable='true']"
+        ) || targetEl?.isContentEditable
+      );
 
       if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
         if (exportModalOpen) return;
@@ -243,7 +266,13 @@ export default function ChaosArchitectPage() {
         return;
       }
 
-      if (event.code === "Space" && !isInput && ticks.length > 0 && !isStreaming) {
+      if (
+        event.code === "Space" &&
+        !isInteractive &&
+        !exportModalOpen &&
+        ticks.length > 0 &&
+        !isStreaming
+      ) {
         event.preventDefault();
         setIsPlayingTimeline(!isPlayingTimeline);
       }
@@ -275,7 +304,7 @@ export default function ChaosArchitectPage() {
       />
 
       {/* Top Editorial Header */}
-      <header className="min-h-[54px] shrink-0 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] px-4 py-2 flex flex-wrap items-center justify-between gap-3 z-10">
+      <header className="min-h-[54px] shrink-0 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 z-10">
         <div className="flex flex-wrap items-center gap-3 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
             <div
@@ -330,7 +359,7 @@ export default function ChaosArchitectPage() {
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0 max-w-full w-full sm:w-auto justify-start sm:justify-end">
           {apiStatus === "connecting" && (
             <span className="rounded-full px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.05em] bg-[var(--pastel-yellow-bg)] text-[var(--pastel-yellow-fg)]">
               Waking Engine...
@@ -346,7 +375,7 @@ export default function ChaosArchitectPage() {
                   if (!ok) setApiStatus("offline");
                 });
               }}
-              className="rounded-full px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.05em] bg-[var(--pastel-red-bg)] text-[var(--pastel-red-fg)] hover:opacity-85 cursor-pointer"
+              className="rounded-[5px] border border-[var(--pastel-red-border)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.05em] bg-[var(--pastel-red-bg)] text-[var(--pastel-red-fg)] hover:opacity-85 cursor-pointer"
             >
               Backend Offline · Retry
             </button>
@@ -426,28 +455,32 @@ export default function ChaosArchitectPage() {
       {/* Responsive Pane Switcher on Tablet/Mobile (< lg) */}
       <nav
         aria-label="Workbench panes"
-        className="lg:hidden shrink-0 border-b border-[var(--border-hairline)] bg-[var(--bg-bone)] px-3 py-1.5 flex items-center gap-1.5"
+        className="lg:hidden shrink-0 border-b border-[var(--border-hairline)] bg-[var(--bg-bone)] px-3 py-1.5"
       >
-        {(
-          [
-            ["palette", "Palette & YAML"],
-            ["canvas", "Canvas & Chaos"],
-            ["inspector", "Inspector"],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => setMobilePane(id)}
-            className={`flex-1 h-7 rounded-[5px] text-[11.5px] font-medium border cursor-pointer ${
-              mobilePane === id
-                ? "bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-hairline)]"
-                : "border-transparent text-[var(--text-muted)]"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
+        <div role="tablist" className="flex items-center gap-1.5 w-full">
+          {(
+            [
+              ["palette", "Palette & YAML"],
+              ["canvas", "Canvas & Chaos"],
+              ["inspector", "Inspector"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={mobilePane === id}
+              onClick={() => setMobilePane(id)}
+              className={`flex-1 h-7 rounded-[5px] text-[11.5px] font-medium border cursor-pointer ${
+                mobilePane === id
+                  ? "bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-hairline)]"
+                  : "border-transparent text-[var(--text-muted)]"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </nav>
 
       {/* 3-Pane Workbench */}

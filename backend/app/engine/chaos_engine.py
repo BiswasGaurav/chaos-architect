@@ -1,4 +1,5 @@
 import asyncio
+from collections import deque
 from collections.abc import AsyncIterator
 import networkx as nx
 from app.engine.graph_analyzer import build_nx_graph
@@ -37,7 +38,25 @@ async def run_chaos_simulation(
     try:
         order = list(nx.topological_sort(g))
     except nx.NetworkXUnfeasible:
-        order = [n.id for n in graph.nodes]
+        # Order cyclic graphs via BFS from ingress roots so upstream traffic still flows downstream first
+        seeds = [n.id for n in graph.nodes if n.kind == "internet"] or [
+            n.id for n in graph.nodes if n.config.is_public
+        ]
+        seen_order: set[str] = set()
+        order = []
+        queue: deque[str] = deque(seeds)
+        while queue:
+            curr = queue.popleft()
+            if curr in seen_order or curr not in node_map:
+                continue
+            seen_order.add(curr)
+            order.append(curr)
+            for _, dst in g.out_edges(curr):
+                if dst not in seen_order:
+                    queue.append(dst)
+        for n in graph.nodes:
+            if n.id not in seen_order:
+                order.append(n.id)
 
     # Track previous tick status so retries trigger storm amplification on struggling targets
     prev_status: dict[str, HealthStatus] = {}
@@ -136,7 +155,9 @@ async def run_chaos_simulation(
 
             # Propagate traffic downstream along outgoing edges
             caller_lost_cache = any(
-                node_map.get(dst) and node_map[dst].kind == "cache" and dst in crashed_caches
+                node_map.get(dst)
+                and node_map[dst].kind == "cache"
+                and (dst in crashed_caches or prev_status.get(dst) == "crashed")
                 for _, dst in g.out_edges(node_id)
             )
 
