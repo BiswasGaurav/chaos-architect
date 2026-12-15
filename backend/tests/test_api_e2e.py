@@ -261,3 +261,79 @@ def test_regression_edge_cases_404_sse_validation_dangling_edge_and_markdown_esc
     assert "`n\\|1`" in md
     assert "a\\|b c" in md
 
+
+@pytest.mark.asyncio
+async def test_concurrency_20_sse_streams_nan_infinity_empty_graph_and_headers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import asyncio
+    import httpx
+    from sqlmodel import SQLModel, create_engine
+    import app.config as config_mod
+    import app.db as db_mod
+    import app.routes.simulations as sim_mod
+    from app.main import app
+
+    db_file = tmp_path / "concurrent_pool.db"
+    test_engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+    monkeypatch.setattr(db_mod, "engine", test_engine)
+    monkeypatch.setattr(sim_mod, "engine", test_engine)
+    monkeypatch.setattr(config_mod.settings, "tick_delay_seconds", 0.01)
+    monkeypatch.setattr(config_mod.settings, "openai_api_key", None)
+    SQLModel.metadata.create_all(test_engine)
+
+    with TestClient(app) as tc:
+        # Security headers
+        health = tc.get("/health")
+        assert health.status_code == 200
+        assert health.headers.get("x-content-type-options") == "nosniff"
+        assert health.headers.get("x-frame-options") == "SAMEORIGIN"
+
+        # Empty graph & missing target_node_id rejected with 422
+        empty_resp = tc.post(
+            "/api/simulations",
+            json={"graph": {"name": "Empty", "nodes": [], "edges": []}, "scenario": "traffic_spike", "base_rps": 100},
+        )
+        assert empty_resp.status_code == 422
+
+        tpl_graph = tc.get("/api/templates").json()[0]["graph"]
+        bad_target = tc.post(
+            "/api/simulations",
+            json={"graph": tpl_graph, "scenario": "traffic_spike", "base_rps": 100, "target_node_id": "missing-node"},
+        )
+        assert bad_target.status_code == 422
+
+        # Raw NaN & Infinity cleanly rejected with 422 (never 500)
+        for bad_val in ("NaN", "Infinity", "1e308"):
+            raw_json = (
+                '{"graph":{"name":"BadFloat","nodes":[{"id":"a","label":"A","kind":"api_service"}],'
+                f'"edges":[{{"id":"a->a","source":"a","target":"a","traffic_multiplier":{bad_val}}}]}},'
+                '"scenario":"traffic_spike","base_rps":100}'
+            )
+            bad_resp = tc.post("/api/simulations", content=raw_json, headers={"Content-Type": "application/json"})
+            assert bad_resp.status_code == 422
+
+        # Project compose_yaml explicitly cleared when updating with compose_yaml=None
+        p1 = tc.post("/api/projects", json={"name": "P", "graph": tpl_graph, "compose_yaml": "services:\n  a: {}"}).json()
+        p2 = tc.post("/api/projects", json={"id": p1["id"], "name": "P", "graph": tpl_graph, "compose_yaml": None}).json()
+        assert p2["compose_yaml"] is None
+
+    # 20 concurrent SSE streams (> QueuePool max 15) must all finish 200 without deadlock
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as ac:
+        tpl_graph = (await ac.get("/api/templates")).json()[0]["graph"]
+        sim_ids = []
+        for _ in range(20):
+            r = await ac.post("/api/simulations", json={"graph": tpl_graph, "scenario": "traffic_spike", "base_rps": 200})
+            assert r.status_code == 200
+            sim_ids.append(r.json()["simulation_id"])
+
+        async def _consume(sid: str) -> str:
+            async with ac.stream("GET", f"/api/simulations/{sid}/stream") as resp:
+                assert resp.status_code == 200
+                text = (await resp.aread()).decode("utf-8")
+                assert "event: complete" in text
+                return sid
+
+        done_ids = await asyncio.gather(*(_consume(sid) for sid in sim_ids))
+        assert len(done_ids) == 20
+

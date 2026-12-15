@@ -1,5 +1,6 @@
 from collections import defaultdict, deque
 import difflib
+import re
 from typing import Any
 import yaml
 from app.models.graph import ArchEdge, ArchNode, ArchitectureGraph, NodeConfig, NodeKind
@@ -107,6 +108,59 @@ def _extract_replicas(svc_cfg: dict[str, Any]) -> int:
     return 1
 
 
+_MAX_YAML_CHARS = 256_000
+_MAX_YAML_NODES = 5000
+
+
+def _check_yaml_expansion(root: yaml.Node) -> None:
+    """Reject YAML anchor/alias DAG bombs in O(|V|+|E|) time via memoized node weight."""
+    weights: dict[int, int] = {}
+    visiting: set[int] = set()
+
+    def _weight(node: yaml.Node) -> int:
+        nid = id(node)
+        if nid in visiting:
+            raise yaml.YAMLError("Cyclic YAML alias structure is not allowed.")
+        if nid in weights:
+            return weights[nid]
+        visiting.add(nid)
+        total = 1
+        if isinstance(node, yaml.SequenceNode):
+            for item in node.value:
+                total += _weight(item)
+                if total > _MAX_YAML_NODES:
+                    raise yaml.YAMLError("YAML expanded node count exceeds safety limit (5000).")
+        elif isinstance(node, yaml.MappingNode):
+            for k_node, v_node in node.value:
+                total += _weight(k_node) + _weight(v_node)
+                if total > _MAX_YAML_NODES:
+                    raise yaml.YAMLError("YAML expanded node count exceeds safety limit (5000).")
+        visiting.remove(nid)
+        weights[nid] = total
+        return total
+
+    _weight(root)
+
+
+def _safe_load_bounded(yaml_text: str) -> Any:
+    if len(yaml_text) > _MAX_YAML_CHARS:
+        raise ValueError("YAML payload exceeds 256 KB maximum size.")
+    loader = yaml.SafeLoader(yaml_text)
+    try:
+        node = loader.get_single_node()
+        if node is None:
+            return None
+        _check_yaml_expansion(node)
+        return loader.construct_document(node)
+    finally:
+        loader.dispose()
+
+
+def _env_safe_key(target: str) -> str:
+    cleaned = re.sub(r"[^A-Z0-9_]", "_", target.upper()).strip("_")
+    return cleaned or "SERVICE"
+
+
 def _layout_nodes_by_depth(nodes: list[ArchNode], edges: list[ArchEdge]) -> None:
     adj: dict[str, list[str]] = defaultdict(list)
     for edge in edges:
@@ -119,14 +173,16 @@ def _layout_nodes_by_depth(nodes: list[ArchNode], edges: list[ArchEdge]) -> None
             depth[node.id] = 0
             queue.append(node.id)
 
-    while queue:
+    visits = 0
+    max_visits = max(len(nodes) * 6, 200)
+    while queue and visits < max_visits:
         curr = queue.popleft()
+        visits += 1
         for nxt in adj.get(curr, []):
             candidate = depth[curr] + 1
-            if nxt not in depth or candidate > depth[nxt]:
-                if candidate <= len(nodes):
-                    depth[nxt] = candidate
-                    queue.append(nxt)
+            if nxt not in depth or (candidate > depth[nxt] and candidate <= len(nodes)):
+                depth[nxt] = candidate
+                queue.append(nxt)
 
     layers: dict[int, list[ArchNode]] = defaultdict(list)
     for node in nodes:
@@ -144,14 +200,15 @@ def _layout_nodes_by_depth(nodes: list[ArchNode], edges: list[ArchEdge]) -> None
 def parse_compose_to_graph(yaml_text: str, name: str | None = None) -> ArchitectureGraph:
     """Parse a docker-compose.yml payload into a positioned ArchitectureGraph."""
     try:
-        data = yaml.safe_load(yaml_text)
+        data = _safe_load_bounded(yaml_text)
     except yaml.YAMLError as exc:
         raise ValueError(f"Invalid YAML syntax: {exc}") from exc
 
     if not isinstance(data, dict) or not isinstance(data.get("services"), dict) or not data["services"]:
         raise ValueError("docker-compose YAML must define a non-empty 'services' mapping.")
 
-    services: dict[str, Any] = data["services"]
+    services: dict[Any, Any] = data["services"]
+    raw_services_by_key: dict[str, Any] = {str(k): v for k, v in services.items()}
     nodes: list[ArchNode] = [
         ArchNode(
             id="internet",
@@ -192,6 +249,8 @@ def parse_compose_to_graph(yaml_text: str, name: str | None = None) -> Architect
         config = _default_config_for_kind(kind, is_public=is_public, replicas=replicas)
         if env_dict.get("AUTH_REQUIRED", "").lower() == "false" or env_dict.get("DISABLE_AUTH", "").lower() == "true":
             config.has_auth = False
+        elif "REQUIRE_AUTH" in env_dict:
+            config.has_auth = env_dict["REQUIRE_AUTH"].lower() in ("true", "1", "yes")
         if "RATE_LIMIT_RPS" in env_dict:
             config.has_rate_limit = True
             try:
@@ -255,7 +314,7 @@ def parse_compose_to_graph(yaml_text: str, name: str | None = None) -> Architect
         for dep in dep_names:
             if dep in svc_id_map and dep != svc_key:
                 dst_id = svc_id_map[dep]
-                dep_raw = services.get(dep)
+                dep_raw = raw_services_by_key.get(dep)
                 dep_cfg = dep_raw if isinstance(dep_raw, dict) else {}
                 dep_kind = infer_node_kind(dep, str(dep_cfg.get("image", "")))
                 edge_kind = "sync_http"
@@ -279,27 +338,30 @@ def parse_compose_to_graph(yaml_text: str, name: str | None = None) -> Architect
                         )
                     )
 
-    if ai_consumers and "openai-llm" not in seen_nodes:
-        nodes.append(
-            ArchNode(
-                id="openai-llm",
-                label="OpenAI API",
-                kind="external_ai",
-                config=_default_config_for_kind("external_ai", is_public=False),
+    if ai_consumers:
+        ai_target_id = svc_id_map.get("openai-llm", "openai-llm")
+        if ai_target_id not in seen_nodes:
+            nodes.append(
+                ArchNode(
+                    id=ai_target_id,
+                    label="OpenAI API",
+                    kind="external_ai",
+                    config=_default_config_for_kind("external_ai", is_public=False),
+                )
             )
-        )
+            seen_nodes.add(ai_target_id)
         for caller_key in ai_consumers:
             caller_id = svc_id_map[caller_key]
-            edge_id = f"{caller_id}->openai-llm"
+            edge_id = f"{caller_id}->{ai_target_id}"
             if edge_id not in seen_edges:
                 seen_edges.add(edge_id)
                 edges.append(
                     ArchEdge(
                         id=edge_id,
                         source=caller_id,
-                        target="openai-llm",
+                        target=ai_target_id,
                         kind="sync_http",
-                        timeout_ms=_timeout_from_env(caller_key, "openai-llm"),
+                        timeout_ms=_timeout_from_env(caller_key, ai_target_id),
                     )
                 )
 
@@ -359,10 +421,12 @@ def graph_to_compose_yaml(
     for edge in graph.edges:
         outgoing[edge.source].append(edge)
 
-    orig_map = original_services if isinstance(original_services, dict) else {}
+    orig_map = {str(k): v for k, v in original_services.items()} if isinstance(original_services, dict) else {}
     services: dict[str, Any] = {}
     for node in graph.nodes:
-        if node.kind in ("internet", "external_ai", "external_api"):
+        if node.kind == "internet":
+            continue
+        if node.kind in ("external_ai", "external_api") and node.id not in orig_map and node.label not in orig_map:
             continue
 
         raw_orig = orig_map.get(node.id) or orig_map.get(node.label)
@@ -395,7 +459,13 @@ def graph_to_compose_yaml(
             dict.fromkeys(
                 edge.target
                 for edge in outgoing.get(node.id, [])
-                if edge.target in node_map and node_map[edge.target].kind not in ("internet", "external_ai", "external_api")
+                if edge.target in node_map
+                and node_map[edge.target].kind != "internet"
+                and (
+                    node_map[edge.target].kind not in ("external_ai", "external_api")
+                    or edge.target in orig_map
+                    or node_map[edge.target].label in orig_map
+                )
             )
         )
         if deps:
@@ -410,7 +480,7 @@ def graph_to_compose_yaml(
             env["RATE_LIMIT_RPS"] = str(node.config.max_rps)
         for edge in outgoing.get(node.id, []):
             if edge.timeout_ms is not None:
-                safe_key = edge.target.upper().replace("-", "_")
+                safe_key = _env_safe_key(edge.target)
                 env[f"{safe_key}_TIMEOUT_MS"] = str(edge.timeout_ms)
         if env:
             svc["environment"] = env
@@ -446,10 +516,10 @@ def export_hardened_compose(
     original_services: dict[str, Any] | None = None
     if original_yaml and original_yaml.strip():
         try:
-            parsed_orig = yaml.safe_load(original_yaml)
+            parsed_orig = _safe_load_bounded(original_yaml)
             if isinstance(parsed_orig, dict) and isinstance(parsed_orig.get("services"), dict):
-                original_services = parsed_orig["services"]
-        except yaml.YAMLError:
+                original_services = {str(k): v for k, v in parsed_orig["services"].items()}
+        except (yaml.YAMLError, ValueError):
             original_services = None
 
     hardened_yaml = graph_to_compose_yaml(graph, hardened=True, original_services=original_services)

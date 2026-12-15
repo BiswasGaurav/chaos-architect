@@ -58,10 +58,12 @@ function CanvasInner() {
   const { screenToFlowPosition, fitView } = useReactFlow();
   const nodesInitialized = useNodesInitialized();
   const fittedVersionRef = useRef<number>(0);
+  const userMovedViewportRef = useRef<boolean>(false);
 
   const theme = useArchitectStore((s) => s.theme);
   const graphVersion = useArchitectStore((s) => s.graphVersion);
   const nodes = useArchitectStore((s) => s.nodes);
+  const isStreaming = useArchitectStore((s) => s.isStreaming);
 
   const scheduleFitView = useCallback(
     (delayMs: number) => {
@@ -77,7 +79,7 @@ function CanvasInner() {
         }
         fittedVersionRef.current = graphVersion;
         void fitView({
-          padding: 0.14,
+          padding: "12%",
           maxZoom: 0.94,
           duration: reducedMotion ? 0 : 180,
         });
@@ -85,6 +87,10 @@ function CanvasInner() {
     },
     [fitView, graphVersion]
   );
+
+  useEffect(() => {
+    userMovedViewportRef.current = false;
+  }, [graphVersion]);
 
   useEffect(() => {
     if (!nodesInitialized || graphVersion === 0) return;
@@ -115,7 +121,9 @@ function CanvasInner() {
         Math.abs(w - lastW) > 12 || Math.abs(h - lastH) > 12;
       lastW = w;
       lastH = h;
-      if (!becameVisible && !resizedSignificantly) return;
+      if (!becameVisible && (!resizedSignificantly || userMovedViewportRef.current)) {
+        return;
+      }
       if (timer !== undefined) window.clearTimeout(timer);
       timer = scheduleFitView(70);
     });
@@ -160,7 +168,14 @@ function CanvasInner() {
   );
 
   return (
-    <div ref={wrapperRef} className="w-full h-full">
+    <div ref={wrapperRef} className="w-full h-full relative">
+      {nodes.length === 0 && (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-6">
+          <div className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3 text-center text-[12px] text-[var(--text-muted)]">
+            Drag a component from the left palette or load a starter template above to start modeling.
+          </div>
+        </div>
+      )}
       <ReactFlow<ArchitectNode, ArchitectEdge>
         className={theme === "dark" ? "dark" : "light"}
         nodes={nodes}
@@ -170,8 +185,13 @@ function CanvasInner() {
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
+        nodesDraggable={!isStreaming}
+        nodesConnectable={!isStreaming}
         onNodeClick={(_, node) => selectNode(node.id)}
         onEdgeClick={(_, edge) => selectEdge(edge.id)}
+        onMoveEnd={(evt) => {
+          if (evt !== null) userMovedViewportRef.current = true;
+        }}
         onPaneClick={() => {
           selectNode(null);
           selectEdge(null);
@@ -179,10 +199,10 @@ function CanvasInner() {
         onDragOver={onDragOver}
         onDrop={onDrop}
         fitView
-        fitViewOptions={{ padding: 0.14, maxZoom: 0.94 }}
+        fitViewOptions={{ padding: "12%", maxZoom: 0.94 }}
         minZoom={0.18}
         maxZoom={1.7}
-        deleteKeyCode={["Backspace", "Delete"]}
+        deleteKeyCode={isStreaming ? null : ["Backspace", "Delete"]}
       >
         <Background
           variant={BackgroundVariant.Dots}
@@ -191,7 +211,11 @@ function CanvasInner() {
           gap={22}
           size={1.25}
         />
-        <Controls position="bottom-right" showInteractive={false} />
+        <Controls
+          position="bottom-right"
+          showInteractive={false}
+          className="!scale-90 !origin-bottom-right sm:!scale-100"
+        />
         <MiniMap<ArchitectNode>
           position="top-left"
           className="!hidden sm:!block"

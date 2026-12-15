@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Plus, Trash } from "@phosphor-icons/react";
 import { NodeIcon } from "@/components/Canvas/NodeIcon";
 import { ComposeUploader } from "@/components/Sidebar/ComposeUploader";
@@ -15,26 +15,52 @@ interface NodePaletteProps {
 
 export function NodePalette({ onRefreshProjects }: NodePaletteProps) {
   const [projectError, setProjectError] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const openControllerRef = useRef<AbortController | null>(null);
+  const openSeqRef = useRef(0);
+
   const addNodeFromPalette = useArchitectStore((s) => s.addNodeFromPalette);
   const savedProjects = useArchitectStore((s) => s.savedProjects);
   const projectId = useArchitectStore((s) => s.projectId);
+  const isStreaming = useArchitectStore((s) => s.isStreaming);
   const setProjectId = useArchitectStore((s) => s.setProjectId);
   const loadGraph = useArchitectStore((s) => s.loadGraph);
 
+  useEffect(() => {
+    return () => {
+      openControllerRef.current?.abort();
+    };
+  }, []);
+
   function handleDragStart(event: React.DragEvent, kind: NodeKind) {
+    if (isStreaming) {
+      event.preventDefault();
+      return;
+    }
     event.dataTransfer.setData("application/chaos-node-kind", kind);
     event.dataTransfer.effectAllowed = "move";
   }
 
   async function handleOpenProject(id: string) {
+    if (isStreaming) return;
+    openControllerRef.current?.abort();
+    const controller = new AbortController();
+    openControllerRef.current = controller;
+    openSeqRef.current += 1;
+    const reqSeq = openSeqRef.current;
+
     setProjectError(null);
     try {
-      const detail = await loadProject(id);
+      const detail = await loadProject(id, controller.signal);
+      if (openSeqRef.current !== reqSeq) return;
       loadGraph(detail.graph, {
         projectId: detail.id,
         composeYaml: detail.compose_yaml ?? null,
       });
     } catch (err) {
+      if ((err as Error)?.name === "AbortError" || openSeqRef.current !== reqSeq) {
+        return;
+      }
       setProjectError(
         err instanceof Error ? err.message : "Failed to load saved topology."
       );
@@ -42,7 +68,9 @@ export function NodePalette({ onRefreshProjects }: NodePaletteProps) {
   }
 
   async function handleDeleteProject(id: string) {
+    if (isStreaming || deletingId === id) return;
     setProjectError(null);
+    setDeletingId(id);
     try {
       await deleteProject(id);
       if (projectId === id) setProjectId(null);
@@ -51,6 +79,8 @@ export function NodePalette({ onRefreshProjects }: NodePaletteProps) {
       setProjectError(
         err instanceof Error ? err.message : "Failed to delete topology."
       );
+    } finally {
+      setDeletingId((prev) => (prev === id ? null : prev));
     }
   }
 
@@ -74,7 +104,7 @@ export function NodePalette({ onRefreshProjects }: NodePaletteProps) {
             {NODE_CATALOG.map((item) => (
               <div
                 key={item.kind}
-                draggable
+                draggable={!isStreaming}
                 onDragStart={(e) => handleDragStart(e, item.kind)}
                 className="group flex items-center justify-between gap-2 px-2.5 py-2 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] cursor-grab active:cursor-grabbing transition-colors"
               >
@@ -93,10 +123,11 @@ export function NodePalette({ onRefreshProjects }: NodePaletteProps) {
                 </div>
                 <button
                   type="button"
+                  disabled={isStreaming}
                   onClick={() => addNodeFromPalette(item.kind)}
                   title={`Add ${item.label}`}
                   aria-label={`Add ${item.label}`}
-                  className="w-6 h-6 rounded-[4px] border border-transparent hover:border-[var(--border-hairline)] hover:bg-[var(--bg-bone)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
+                  className="w-6 h-6 rounded-[4px] border border-transparent hover:border-[var(--border-hairline)] hover:bg-[var(--bg-bone)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <Plus size={13} weight="bold" />
                 </button>
@@ -131,8 +162,9 @@ export function NodePalette({ onRefreshProjects }: NodePaletteProps) {
                   >
                     <button
                       type="button"
+                      disabled={isStreaming}
                       onClick={() => void handleOpenProject(proj.id)}
-                      className="min-w-0 text-left flex-1 cursor-pointer"
+                      className="min-w-0 text-left flex-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <div className="text-[12px] font-medium text-[var(--text-primary)] truncate">
                         {proj.name}
@@ -143,9 +175,10 @@ export function NodePalette({ onRefreshProjects }: NodePaletteProps) {
                     </button>
                     <button
                       type="button"
+                      disabled={isStreaming || deletingId === proj.id}
                       onClick={() => void handleDeleteProject(proj.id)}
                       aria-label={`Delete ${proj.name}`}
-                      className="p-1 text-[var(--text-muted)] hover:text-[var(--pastel-red-fg)] cursor-pointer"
+                      className="w-7 h-7 flex items-center justify-center rounded-[4px] text-[var(--text-muted)] hover:text-[var(--pastel-red-fg)] hover:bg-[var(--bg-bone)] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       <Trash size={13} weight="bold" />
                     </button>

@@ -1,4 +1,5 @@
 import json
+import logging
 import httpx
 from app.config import settings
 from app.engine.scoring import compute_resilience_score
@@ -290,12 +291,16 @@ async def run_red_team_analysis(
             # Keep deterministic score consistency and filter patches to valid target types and parameters
             def _is_valid_patch(patch: GraphPatch) -> bool:
                 if patch.action == "set_edge_timeout":
-                    return patch.target_id in valid_edge_ids and (
-                        patch.timeout_ms is None or patch.timeout_ms >= 1
+                    return (
+                        patch.target_id in valid_edge_ids
+                        and patch.timeout_ms is not None
+                        and 1 <= patch.timeout_ms <= 600_000
                     )
-                if patch.target_id not in valid_node_ids:
+                if patch.target_id not in valid_node_ids or patch.target_id in internet_ids:
                     return False
-                if patch.action == "increase_replicas" and patch.replicas is not None and patch.replicas < 1:
+                if patch.action == "increase_replicas" and (
+                    patch.replicas is None or not (1 <= patch.replicas <= 1000)
+                ):
                     return False
                 return True
 
@@ -307,4 +312,5 @@ async def run_red_team_analysis(
                 suggested_patches=valid_patches or baseline.suggested_patches,
             )
     except Exception:
+        logging.getLogger(__name__).warning("Falling back to deterministic red-team analysis", exc_info=True)
         return baseline

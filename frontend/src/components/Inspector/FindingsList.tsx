@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CheckCircle,
   Lightning,
@@ -35,10 +35,11 @@ function NumericInput({
   step = 1,
   integer = false,
   allowNull = false,
+  disabled = false,
   placeholder,
   onCommit,
   className = "",
-}: NumericInputProps) {
+}: NumericInputProps & { disabled?: boolean }) {
   const [draft, setDraft] = useState<string | null>(null);
   const displayed = draft !== null ? draft : value === null ? "" : String(value);
 
@@ -72,6 +73,7 @@ function NumericInput({
       min={min}
       max={max}
       step={step}
+      disabled={disabled}
       placeholder={placeholder}
       value={displayed}
       onFocus={() => setDraft(value === null ? "" : String(value))}
@@ -117,9 +119,12 @@ const SEVERITY_PILL: Record<FindingSeverity, { bg: string; fg: string }> = {
 export function FindingsList() {
   const [historyError, setHistoryError] = useState<string | null>(null);
   const historyReqSeqRef = useRef(0);
+  const historyControllerRef = useRef<AbortController | null>(null);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const nodes = useArchitectStore((s) => s.nodes);
   const edges = useArchitectStore((s) => s.edges);
+  const graphLoadSeq = useArchitectStore((s) => s.graphLoadSeq);
   const selectedNodeId = useArchitectStore((s) => s.selectedNodeId);
   const selectedEdgeId = useArchitectStore((s) => s.selectedEdgeId);
   const inspectorTab = useArchitectStore((s) => s.inspectorTab);
@@ -147,6 +152,17 @@ export function FindingsList() {
   const updateNodeConfig = useArchitectStore((s) => s.updateNodeConfig);
   const updateEdgeData = useArchitectStore((s) => s.updateEdgeData);
   const deleteSelected = useArchitectStore((s) => s.deleteSelected);
+
+  useEffect(() => {
+    historyReqSeqRef.current += 1;
+    historyControllerRef.current?.abort();
+  }, [graphLoadSeq]);
+
+  useEffect(() => {
+    return () => {
+      historyControllerRef.current?.abort();
+    };
+  }, []);
 
   const selectedNode = nodes.find((n) => n.id === selectedNodeId) ?? null;
   const selectedEdge = edges.find((e) => e.id === selectedEdgeId) ?? null;
@@ -179,8 +195,22 @@ export function FindingsList() {
         role="tablist"
         aria-label="Inspector panels"
         className="px-3 pt-2.5 border-b border-[var(--border-hairline)] flex items-center gap-2.5 overflow-x-auto"
+        onKeyDown={(e) => {
+          const tabs = ["findings", "red_team", "editor"] as const;
+          const idx = tabs.indexOf(inspectorTab);
+          if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+            e.preventDefault();
+            const delta = e.key === "ArrowRight" ? 1 : -1;
+            const nextIdx = (idx + delta + tabs.length) % tabs.length;
+            setInspectorTab(tabs[nextIdx]);
+            tabRefs.current[nextIdx]?.focus();
+          }
+        }}
       >
         <button
+          ref={(el) => {
+            tabRefs.current[0] = el;
+          }}
           type="button"
           role="tab"
           aria-selected={inspectorTab === "findings"}
@@ -201,6 +231,9 @@ export function FindingsList() {
         </button>
 
         <button
+          ref={(el) => {
+            tabRefs.current[1] = el;
+          }}
           type="button"
           role="tab"
           aria-selected={inspectorTab === "red_team"}
@@ -221,6 +254,9 @@ export function FindingsList() {
         </button>
 
         <button
+          ref={(el) => {
+            tabRefs.current[2] = el;
+          }}
           type="button"
           role="tab"
           aria-selected={inspectorTab === "editor"}
@@ -336,6 +372,8 @@ export function FindingsList() {
                           highlightNodes(finding.affected_node_ids)
                         }
                         onMouseLeave={() => highlightNodes([])}
+                        onFocus={() => highlightNodes(finding.affected_node_ids)}
+                        onBlur={() => highlightNodes([])}
                         onClick={() => highlightNodes(finding.affected_node_ids)}
                         className="w-full text-left surface-card p-3 space-y-1.5 cursor-pointer"
                       >
@@ -372,9 +410,12 @@ export function FindingsList() {
                   {sortedNodeMetrics.map((m) => (
                     <div
                       key={m.node_id}
+                      tabIndex={0}
                       onMouseEnter={() => highlightNodes([m.node_id])}
                       onMouseLeave={() => highlightNodes([])}
-                      className="px-3 py-2 flex items-center justify-between gap-2 bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] text-[11.5px]"
+                      onFocus={() => highlightNodes([m.node_id])}
+                      onBlur={() => highlightNodes([])}
+                      className="px-3 py-2 flex items-center justify-between gap-2 bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] text-[11.5px] focus:outline-none focus:bg-[var(--bg-surface-hover)]"
                     >
                       <div className="min-w-0">
                         <div className="font-mono text-[11px] font-medium text-[var(--text-primary)] truncate">
@@ -448,11 +489,14 @@ export function FindingsList() {
                   return (
                     <div
                       key={`${chain.title}-${idx}`}
+                      tabIndex={0}
                       onMouseEnter={() =>
                         highlightNodes(chain.compromised_nodes)
                       }
                       onMouseLeave={() => highlightNodes([])}
-                      className="surface-card p-3.5 space-y-2"
+                      onFocus={() => highlightNodes(chain.compromised_nodes)}
+                      onBlur={() => highlightNodes([])}
+                      className="surface-card p-3.5 space-y-2 focus:outline-none focus:border-[var(--text-primary)]"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span
@@ -517,7 +561,7 @@ export function FindingsList() {
                               }
                             : undefined
                         }
-                        className={`w-full h-8 rounded-[5px] text-[12px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                        className={`w-full h-8 rounded-[5px] text-[12px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                           isApplied ? "border cursor-default" : "btn-primary"
                         }`}
                       >
@@ -544,7 +588,7 @@ export function FindingsList() {
         {inspectorTab === "editor" && (
           <div className="space-y-4">
             {selectedNode ? (
-              <div className="surface-card p-3.5 space-y-3">
+              <fieldset disabled={isStreaming} className="surface-card p-3.5 space-y-3 min-w-0 disabled:opacity-70">
                 <div className="flex items-center justify-between">
                   <div>
                     <div className="font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
@@ -558,7 +602,7 @@ export function FindingsList() {
                     type="button"
                     onClick={deleteSelected}
                     aria-label="Delete selected node"
-                    className="h-7 px-2 rounded-[5px] border border-[var(--pastel-red-border)] bg-[var(--pastel-red-bg)] text-[var(--pastel-red-fg)] text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                    className="h-7 px-2 rounded-[5px] border border-[var(--pastel-red-border)] bg-[var(--pastel-red-bg)] text-[var(--pastel-red-fg)] text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Trash size={12} weight="bold" />
                     Delete
@@ -743,9 +787,9 @@ export function FindingsList() {
                     />
                   </label>
                 </div>
-              </div>
+              </fieldset>
             ) : selectedEdge ? (
-              <div className="surface-card p-3.5 space-y-3">
+              <fieldset disabled={isStreaming} className="surface-card p-3.5 space-y-3 min-w-0 disabled:opacity-70">
                 <div className="flex items-center justify-between">
                   <div>
                     <div className="font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
@@ -855,7 +899,7 @@ export function FindingsList() {
                     />
                   </div>
                 </div>
-              </div>
+              </fieldset>
             ) : (
               <div className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4 text-[12px] text-[var(--text-muted)] leading-relaxed">
                 Select any service node or dependency edge on the canvas to adjust
@@ -878,17 +922,26 @@ export function FindingsList() {
                     <button
                       key={sim.id}
                       type="button"
+                      disabled={isStreaming}
                       onClick={() => {
                         setHistoryError(null);
+                        historyControllerRef.current?.abort();
+                        const controller = new AbortController();
+                        historyControllerRef.current = controller;
                         historyReqSeqRef.current += 1;
                         const reqSeq = historyReqSeqRef.current;
-                        void fetchSimulationById(sim.id)
+                        void fetchSimulationById(sim.id, controller.signal)
                           .then((res) => {
                             if (historyReqSeqRef.current !== reqSeq) return;
                             loadSimulationResult(res);
                           })
                           .catch((err) => {
-                            if (historyReqSeqRef.current !== reqSeq) return;
+                            if (
+                              (err as Error)?.name === "AbortError" ||
+                              historyReqSeqRef.current !== reqSeq
+                            ) {
+                              return;
+                            }
                             setHistoryError(
                               err instanceof Error
                                 ? err.message
@@ -896,7 +949,7 @@ export function FindingsList() {
                             );
                           });
                       }}
-                      className="w-full text-left px-3 py-2 bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] flex items-center justify-between gap-2 text-[11.5px] cursor-pointer"
+                      className="w-full text-left px-3 py-2 bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] flex items-center justify-between gap-2 text-[11.5px] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <div className="min-w-0">
                         <div className="font-medium text-[var(--text-primary)] truncate">

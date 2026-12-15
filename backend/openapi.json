@@ -511,14 +511,20 @@
         "properties": {
           "id": {
             "type": "string",
+            "maxLength": 260,
+            "minLength": 1,
             "title": "Id"
           },
           "source": {
             "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
             "title": "Source"
           },
           "target": {
             "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
             "title": "Target"
           },
           "kind": {
@@ -536,6 +542,7 @@
             "anyOf": [
               {
                 "type": "integer",
+                "maximum": 600000.0,
                 "minimum": 1.0
               },
               {
@@ -546,12 +553,14 @@
           },
           "retries": {
             "type": "integer",
+            "maximum": 20.0,
             "minimum": 0.0,
             "title": "Retries",
             "default": 0
           },
           "traffic_multiplier": {
             "type": "number",
+            "maximum": 1000.0,
             "exclusiveMinimum": 0.0,
             "title": "Traffic Multiplier",
             "default": 1.0
@@ -570,10 +579,14 @@
         "properties": {
           "id": {
             "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
             "title": "Id"
           },
           "label": {
             "type": "string",
+            "maxLength": 160,
+            "minLength": 1,
             "title": "Label"
           },
           "kind": {
@@ -619,6 +632,7 @@
         "properties": {
           "name": {
             "type": "string",
+            "maxLength": 200,
             "title": "Name",
             "default": "Untitled Architecture"
           },
@@ -627,6 +641,7 @@
               "$ref": "#/components/schemas/ArchNode"
             },
             "type": "array",
+            "maxItems": 250,
             "title": "Nodes"
           },
           "edges": {
@@ -634,14 +649,11 @@
               "$ref": "#/components/schemas/ArchEdge"
             },
             "type": "array",
+            "maxItems": 1000,
             "title": "Edges"
           }
         },
         "type": "object",
-        "required": [
-          "nodes",
-          "edges"
-        ],
         "title": "ArchitectureGraph",
         "description": "Complete system topology graph."
       },
@@ -704,7 +716,8 @@
           "original_yaml": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 256000
               },
               {
                 "type": "null"
@@ -751,12 +764,14 @@
         "properties": {
           "yaml_text": {
             "type": "string",
+            "maxLength": 256000,
             "title": "Yaml Text"
           },
           "name": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 200
               },
               {
                 "type": "null"
@@ -995,7 +1010,9 @@
           "timeout_ms": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 600000.0,
+                "minimum": 1.0
               },
               {
                 "type": "null"
@@ -1006,7 +1023,9 @@
           "replicas": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 1000.0,
+                "minimum": 1.0
               },
               {
                 "type": "null"
@@ -1060,18 +1079,21 @@
         "properties": {
           "max_rps": {
             "type": "integer",
+            "maximum": 10000000.0,
             "minimum": 1.0,
             "title": "Max Rps",
             "default": 500
           },
           "latency_ms": {
             "type": "integer",
+            "maximum": 300000.0,
             "minimum": 0.0,
             "title": "Latency Ms",
             "default": 20
           },
           "cost_per_1k_calls": {
             "type": "number",
+            "maximum": 100000.0,
             "minimum": 0.0,
             "title": "Cost Per 1K Calls",
             "default": 0.0
@@ -1093,6 +1115,7 @@
           },
           "replicas": {
             "type": "integer",
+            "maximum": 1000.0,
             "minimum": 1.0,
             "title": "Replicas",
             "default": 1

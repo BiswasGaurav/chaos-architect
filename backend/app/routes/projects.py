@@ -1,4 +1,6 @@
+import logging
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import ValidationError
 from sqlmodel import Session, select
 from app.db import get_session
 from app.models.db_models import (
@@ -11,6 +13,7 @@ from app.models.db_models import (
 from app.models.graph import ArchitectureGraph
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
+logger = logging.getLogger(__name__)
 
 
 @router.get("", response_model=list[ProjectSummary])
@@ -19,7 +22,11 @@ def list_projects(session: Session = Depends(get_session)) -> list[ProjectSummar
     rows = session.exec(select(ProjectRecord).order_by(ProjectRecord.updated_at.desc())).all()
     summaries: list[ProjectSummary] = []
     for row in rows:
-        graph = ArchitectureGraph.model_validate_json(row.graph_json)
+        try:
+            graph = ArchitectureGraph.model_validate_json(row.graph_json)
+        except ValidationError:
+            logger.warning("Skipping corrupt project graph_json for id=%s", row.id)
+            continue
         summaries.append(
             ProjectSummary(
                 id=row.id,
@@ -52,8 +59,7 @@ def save_project(
     else:
         record.name = payload.name
         record.graph_json = payload.graph.model_dump_json()
-        if payload.compose_yaml is not None:
-            record.compose_yaml = payload.compose_yaml
+        record.compose_yaml = payload.compose_yaml
         record.updated_at = now
         session.add(record)
 

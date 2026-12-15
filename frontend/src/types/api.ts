@@ -287,9 +287,9 @@ export interface components {
              */
             name: string;
             /** Nodes */
-            nodes: components["schemas"]["ArchNode"][];
+            nodes?: components["schemas"]["ArchNode"][];
             /** Edges */
-            edges: components["schemas"]["ArchEdge"][];
+            edges?: components["schemas"]["ArchEdge"][];
         };
         /**
          * AttackChain

@@ -51,6 +51,11 @@ export default function ChaosArchitectPage() {
   const [apiStatus, setApiStatus] = useState<"connecting" | "online" | "offline">("connecting");
   const [mobilePane, setMobilePane] = useState<MobilePane>("canvas");
   const saveTimerRef = useRef<number | null>(null);
+  const isSubmittingRef = useRef(false);
+  const isSavingRef = useRef(false);
+  const apiConfirmedOnlineRef = useRef(false);
+  const wasStreamingRef = useRef(false);
+  const bootstrapAbortRef = useRef<AbortController | null>(null);
 
   const theme = useArchitectStore((s) => s.theme);
   const setTheme = useArchitectStore((s) => s.setTheme);
@@ -61,6 +66,7 @@ export default function ChaosArchitectPage() {
   const templates = useArchitectStore((s) => s.templates);
   const simulationId = useArchitectStore((s) => s.simulationId);
   const isStreaming = useArchitectStore((s) => s.isStreaming);
+  const nodeCount = useArchitectStore((s) => s.nodes.length);
   const resilienceScore = useArchitectStore((s) => s.resilienceScore);
   const scenario = useArchitectStore((s) => s.scenario);
   const baseRps = useArchitectStore((s) => s.baseRps);
@@ -108,19 +114,25 @@ export default function ChaosArchitectPage() {
   }, [setSavedProjects, setRecentSimulations]);
 
   const bootstrapBackend = useCallback(async (): Promise<boolean> => {
+    bootstrapAbortRef.current?.abort();
+    const controller = new AbortController();
+    bootstrapAbortRef.current = controller;
     try {
       const [loadedTemplates, projects, sims] = await Promise.all([
-        fetchTemplates(),
-        fetchProjects(),
-        fetchRecentSimulations(),
+        fetchTemplates(controller.signal),
+        fetchProjects(controller.signal),
+        fetchRecentSimulations(controller.signal),
       ]);
+      apiConfirmedOnlineRef.current = true;
       setApiStatus("online");
       setTemplates(loadedTemplates);
       setSavedProjects(projects);
       setRecentSimulations(sims);
 
+      const storeState = useArchitectStore.getState();
       if (
-        useArchitectStore.getState().nodes.length === 0 &&
+        storeState.nodes.length === 0 &&
+        storeState.graphLoadSeq === 0 &&
         loadedTemplates.length > 0
       ) {
         const starter = loadedTemplates[0];
@@ -142,12 +154,14 @@ export default function ChaosArchitectPage() {
 
     async function initWithRetry(attempt: number) {
       const ok = await bootstrapBackend();
-      if (!active || ok) return;
+      if (!active || ok || apiConfirmedOnlineRef.current) return;
       if (attempt < 2) {
         timerId = window.setTimeout(() => {
-          if (active) void initWithRetry(attempt + 1);
+          if (active && !apiConfirmedOnlineRef.current) {
+            void initWithRetry(attempt + 1);
+          }
         }, (attempt + 1) * 2500);
-      } else {
+      } else if (!apiConfirmedOnlineRef.current) {
         setApiStatus("offline");
       }
     }
@@ -155,35 +169,58 @@ export default function ChaosArchitectPage() {
     void initWithRetry(0);
     return () => {
       active = false;
+      bootstrapAbortRef.current?.abort();
       if (timerId !== undefined) window.clearTimeout(timerId);
     };
   }, [bootstrapBackend]);
 
   useEffect(() => {
-    if (resilienceScore !== null && !isStreaming) {
+    const justFinished = wasStreamingRef.current && !isStreaming && resilienceScore !== null;
+    wasStreamingRef.current = isStreaming;
+    if (justFinished) {
       void refreshPersistenceLists();
     }
   }, [resilienceScore, isStreaming, refreshPersistenceLists]);
 
   const handleRunChaos = useCallback(async () => {
-    if (isStreaming) return;
+    if (isStreaming || isSubmittingRef.current) return;
+    if (
+      document.activeElement instanceof HTMLInputElement &&
+      document.activeElement.type === "number"
+    ) {
+      document.activeElement.blur();
+    }
+    const startSeq = useArchitectStore.getState().graphLoadSeq;
+    const graph = toArchitectureGraph();
+    const graphNodes = graph.nodes ?? [];
+    if (graphNodes.length === 0) return;
+    const validTarget =
+      targetNodeId && graphNodes.some((n) => n.id === targetNodeId)
+        ? targetNodeId
+        : null;
+
+    isSubmittingRef.current = true;
     try {
-      const graph = toArchitectureGraph();
       const res = await createSimulation({
         graph,
         scenario,
         base_rps: baseRps,
-        target_node_id: targetNodeId,
+        target_node_id: validTarget,
         project_id: projectId,
       });
+      if (useArchitectStore.getState().graphLoadSeq !== startSeq) return;
+      apiConfirmedOnlineRef.current = true;
       setApiStatus("online");
       beginSimulation(res.simulation_id);
     } catch (err) {
+      if (useArchitectStore.getState().graphLoadSeq !== startSeq) return;
       setStreamError(
         err instanceof Error
           ? err.message
           : "Unable to reach ChaosArchitect FastAPI backend."
       );
+    } finally {
+      isSubmittingRef.current = false;
     }
   }, [
     isStreaming,
@@ -205,6 +242,9 @@ export default function ChaosArchitectPage() {
   }, []);
 
   const handleSaveProject = useCallback(async () => {
+    if (isSavingRef.current || isStreaming) return;
+    isSavingRef.current = true;
+    const startSeq = useArchitectStore.getState().graphLoadSeq;
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
@@ -216,6 +256,8 @@ export default function ChaosArchitectPage() {
         graph: toArchitectureGraph(),
         compose_yaml: composeYaml,
       });
+      if (useArchitectStore.getState().graphLoadSeq !== startSeq) return;
+      apiConfirmedOnlineRef.current = true;
       setProjectId(saved.id);
       await refreshPersistenceLists();
       setSaveNotice("Saved");
@@ -229,8 +271,11 @@ export default function ChaosArchitectPage() {
         setSaveNotice(null);
         saveTimerRef.current = null;
       }, 2200);
+    } finally {
+      isSavingRef.current = false;
     }
   }, [
+    isStreaming,
     projectId,
     graphName,
     toArchitectureGraph,
@@ -334,6 +379,7 @@ export default function ChaosArchitectPage() {
           {templates.length > 0 && (
             <select
               aria-label="Load starter template"
+              disabled={isStreaming}
               value=""
               onChange={(e) => {
                 const picked = templates.find((t) => t.id === e.target.value);
@@ -345,7 +391,7 @@ export default function ChaosArchitectPage() {
                   });
                 }
               }}
-              className="h-7 rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-bone)] px-2 text-[11.5px] font-medium text-[var(--text-body)] cursor-pointer focus:outline-none focus:border-[var(--text-primary)]"
+              className="h-7 rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-bone)] px-2 text-[11.5px] font-medium text-[var(--text-body)] cursor-pointer focus:outline-none focus:border-[var(--text-primary)] disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <option value="" disabled>
                 Templates ({templates.length})
@@ -431,8 +477,9 @@ export default function ChaosArchitectPage() {
 
           <button
             type="button"
+            disabled={isStreaming || nodeCount === 0}
             onClick={() => void handleSaveProject()}
-            className="h-8 px-2.5 rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-bone)] text-[12px] font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+            className="h-8 px-2.5 rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-bone)] text-[12px] font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <FloppyDisk size={14} weight="bold" />
             <span>{saveNotice ?? "Save"}</span>
@@ -440,11 +487,12 @@ export default function ChaosArchitectPage() {
 
           <button
             type="button"
+            disabled={isStreaming || nodeCount === 0}
             onClick={() => {
               setExportMode("compose");
               setExportModalOpen(true);
             }}
-            className="h-8 px-2.5 rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-bone)] text-[12px] font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+            className="h-8 px-2.5 rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-bone)] text-[12px] font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Export size={14} weight="bold" />
             <span>Export Diff & Report</span>
@@ -495,10 +543,10 @@ export default function ChaosArchitectPage() {
 
         <section
           className={`${
-            mobilePane === "canvas" ? "flex" : "hidden"
+            mobilePane === "canvas" ? "flex overflow-y-auto lg:overflow-hidden" : "hidden"
           } lg:flex flex-1 flex-col min-w-0 relative bg-[var(--bg-canvas)]`}
         >
-          <div className="flex-1 min-h-0 relative">
+          <div className="flex-1 min-h-[240px] lg:min-h-0 relative">
             <ArchitectureCanvas />
           </div>
 

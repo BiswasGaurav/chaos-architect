@@ -10,8 +10,31 @@ def build_nx_graph(graph: ArchitectureGraph) -> nx.MultiDiGraph:
         g.add_node(node.id, spec=node)
     for edge in graph.edges:
         if edge.source in g and edge.target in g:
-            g.add_edge(edge.source, edge.target, key=edge.id, spec=edge)
+            g.add_edge(edge.source, edge.target, spec=edge)
     return g
+
+
+def _has_upstream_public_ingress(g: nx.MultiDiGraph, node_map: dict, node_id: str) -> bool:
+    """Return True when internet/public ingress reaches node_id through unauthenticated hops."""
+    if node_id not in g:
+        return False
+    visited = {node_id}
+    stack = list(g.predecessors(node_id))
+    while stack:
+        curr = stack.pop()
+        if curr in visited:
+            continue
+        visited.add(curr)
+        curr_node = node_map.get(curr)
+        if not curr_node:
+            continue
+        if curr_node.kind == "internet":
+            return True
+        if curr_node.kind == "load_balancer" and not curr_node.config.has_auth:
+            if curr_node.config.is_public:
+                return True
+            stack.extend(g.predecessors(curr))
+    return False
 
 
 def _has_upstream_rate_limiter(g: nx.MultiDiGraph, node_map: dict, node_id: str) -> bool:
@@ -62,7 +85,7 @@ def analyze_structure(graph: ArchitectureGraph) -> list[Finding]:
 
     # Rule 2: Public API service without rate limiting
     for node in graph.nodes:
-        is_internet_facing = node.config.is_public or bool(_direct_internet_edges(node.id))
+        is_internet_facing = node.config.is_public or _has_upstream_public_ingress(g, node_map, node.id)
         if node.kind == "api_service" and is_internet_facing and not node.config.has_rate_limit:
             if not _has_upstream_rate_limiter(g, node_map, node.id):
                 findings.append(
@@ -100,7 +123,7 @@ def analyze_structure(graph: ArchitectureGraph) -> list[Finding]:
 
     # Rule 4: Unauthenticated public service reaching sensitive data or paid AI APIs
     for node in graph.nodes:
-        is_internet_facing = node.config.is_public or bool(_direct_internet_edges(node.id))
+        is_internet_facing = node.config.is_public or _has_upstream_public_ingress(g, node_map, node.id)
         if node.kind == "api_service" and is_internet_facing and not node.config.has_auth:
             reachable = nx.descendants(g, node.id) if node.id in g else set()
             sensitive = [
@@ -120,10 +143,11 @@ def analyze_structure(graph: ArchitectureGraph) -> list[Finding]:
                 )
 
     # Rule 5: Single Point of Failure (articulation points or single-replica primary databases)
-    if internet_ids:
+    root_ids = internet_ids or [n.id for n in graph.nodes if n.config.is_public]
+    if root_ids:
         undirected = nx.Graph(g)
         cut_vertices = set(nx.articulation_points(undirected))
-        reachable = set().union(*(nx.descendants(g, iid) for iid in internet_ids if iid in g))
+        reachable = set(root_ids) | set().union(*(nx.descendants(g, rid) for rid in root_ids if rid in g))
         spof_candidates = {
             nid
             for nid in reachable

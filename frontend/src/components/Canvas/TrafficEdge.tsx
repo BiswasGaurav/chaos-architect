@@ -20,14 +20,31 @@ function TrafficEdgeInner({
   data,
   selected,
 }: EdgeProps<ArchitectEdge>) {
-  const [edgePath, labelX, labelY] = getBezierPath({
-    sourceX,
-    sourceY,
-    sourcePosition,
-    targetX,
-    targetY,
-    targetPosition,
-  });
+  const isBypassEdge = targetX - sourceX > 420 && Math.abs(targetY - sourceY) < 40;
+  let edgePath: string;
+  let labelX: number;
+  let labelY: number;
+
+  if (isBypassEdge) {
+    const midX = (sourceX + targetX) / 2;
+    const midY = (sourceY + targetY) / 2;
+    const archHeight = 160;
+    edgePath = `M ${sourceX},${sourceY} Q ${midX},${midY - archHeight} ${targetX},${targetY}`;
+    labelX = midX;
+    labelY = midY - archHeight * 0.5;
+  } else {
+    const [bezierPath, bx, by] = getBezierPath({
+      sourceX,
+      sourceY,
+      sourcePosition,
+      targetX,
+      targetY,
+      targetPosition,
+    });
+    edgePath = bezierPath;
+    labelX = bx;
+    labelY = by;
+  }
 
   const metric = data?.metric;
   const edgeKind = data?.kind ?? "sync_http";

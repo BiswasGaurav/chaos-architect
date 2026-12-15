@@ -18,6 +18,7 @@ export function ChaosControlBar({ onRunChaos }: ChaosControlBarProps) {
   const patches = useArchitectStore((s) => s.patches);
   const appliedPatchIds = useArchitectStore((s) => s.appliedPatchIds);
   const ticks = useArchitectStore((s) => s.ticks);
+  const nodeCount = useArchitectStore((s) => s.nodes.length);
 
   const setScenario = useArchitectStore((s) => s.setScenario);
   const setBaseRps = useArchitectStore((s) => s.setBaseRps);
@@ -43,7 +44,7 @@ export function ChaosControlBar({ onRunChaos }: ChaosControlBarProps) {
             value={scenario}
             disabled={isStreaming}
             onChange={(e) => setScenario(e.target.value as ScenarioType)}
-            className="h-8 rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] focus:outline-none focus:border-[var(--text-primary)] cursor-pointer"
+            className="h-8 rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] focus:outline-none focus:border-[var(--text-primary)] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {SCENARIO_OPTIONS.map((opt) => (
               <option key={opt.id} value={opt.id}>
@@ -74,9 +75,9 @@ export function ChaosControlBar({ onRunChaos }: ChaosControlBarProps) {
             max={800}
             step={25}
             disabled={isStreaming}
-            value={baseRps}
+            value={Math.max(50, Math.min(800, baseRps))}
             onChange={(e) => setBaseRps(Number(e.target.value))}
-            className="w-full accent-[var(--text-primary)] cursor-pointer h-1.5"
+            className="w-full accent-[var(--text-primary)] cursor-pointer h-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
           />
         </div>
 
@@ -88,7 +89,7 @@ export function ChaosControlBar({ onRunChaos }: ChaosControlBarProps) {
               disabled={isStreaming}
               onClick={() => setTargetNodeId(null)}
               aria-label="Clear fault target node"
-              className="hover:opacity-75 cursor-pointer"
+              className="p-1 -mr-1 hover:opacity-75 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <X size={11} weight="bold" />
             </button>
@@ -102,7 +103,7 @@ export function ChaosControlBar({ onRunChaos }: ChaosControlBarProps) {
             type="button"
             disabled={isStreaming}
             onClick={applyAllPatches}
-            className="h-8 px-3 rounded-[5px] border border-[var(--pastel-green-border)] bg-[var(--pastel-green-bg)] text-[var(--pastel-green-fg)] text-[12px] font-medium inline-flex items-center gap-1.5 hover:opacity-90 transition-opacity cursor-pointer"
+            className="h-8 px-3 rounded-[5px] border border-[var(--pastel-green-border)] bg-[var(--pastel-green-bg)] text-[var(--pastel-green-fg)] text-[12px] font-medium inline-flex items-center gap-1.5 hover:opacity-90 transition-opacity cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Wrench size={14} weight="bold" />
             Apply Auto-Harden Patches ({pendingPatchCount})
@@ -118,7 +119,7 @@ export function ChaosControlBar({ onRunChaos }: ChaosControlBarProps) {
 
         <button
           type="button"
-          disabled={isStreaming}
+          disabled={isStreaming || nodeCount === 0}
           onClick={() => void onRunChaos()}
           className="btn-primary h-8 px-3.5 text-[12px] font-medium inline-flex items-center gap-2 cursor-pointer"
         >

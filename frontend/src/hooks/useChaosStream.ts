@@ -30,62 +30,93 @@ export function useChaosStream(simulationId: string | null) {
   useEffect(() => {
     if (!simulationId) return;
 
+    let disposed = false;
+    const currentSimId = simulationId;
     const source = new EventSource(
-      `${API_BASE_URL}/api/simulations/${encodeURIComponent(simulationId)}/stream`
+      `${API_BASE_URL}/api/simulations/${encodeURIComponent(currentSimId)}/stream`
     );
     let completed = false;
 
     source.addEventListener("stage_started", (e) => {
+      if (disposed) return;
       const payload = safeParseJson<{ stage: string }>(
         (e as MessageEvent).data
       );
-      if (payload?.stage) setStage(payload.stage);
+      if (payload?.stage) setStage(payload.stage, currentSimId);
     });
 
     source.addEventListener("finding", (e) => {
+      if (disposed) return;
       const payload = safeParseJson<Finding>((e as MessageEvent).data);
-      if (payload) addFinding(payload);
+      if (payload) addFinding(payload, currentSimId);
     });
 
     source.addEventListener("tick", (e) => {
+      if (disposed) return;
       const payload = safeParseJson<SimulationTick>((e as MessageEvent).data);
-      if (payload) applyTick(payload);
+      if (payload) applyTick(payload, currentSimId);
     });
 
     source.addEventListener("attack_step", (e) => {
+      if (disposed) return;
       const payload = safeParseJson<AttackChain>((e as MessageEvent).data);
-      if (payload) addAttackChain(payload);
+      if (payload) addAttackChain(payload, currentSimId);
     });
 
     source.addEventListener("remediation", (e) => {
+      if (disposed) return;
       const payload = safeParseJson<GraphPatch>((e as MessageEvent).data);
-      if (payload) addPatch(payload);
+      if (payload) addPatch(payload, currentSimId);
     });
 
     source.addEventListener("complete", (e) => {
+      if (disposed) return;
       completed = true;
       const payload = safeParseJson<{
         score: number;
         executive_summary?: string;
       }>((e as MessageEvent).data);
       if (payload) {
-        finishRun(payload.score, payload.executive_summary ?? null);
+        finishRun(payload.score, payload.executive_summary ?? null, currentSimId);
       } else {
-        setStreamError("Received malformed completion event from backend.");
+        setStreamError(
+          "Received malformed completion event from backend.",
+          currentSimId
+        );
       }
       source.close();
     });
 
+    source.addEventListener("error", (e) => {
+      if (disposed || completed) return;
+      const rawData = (e as MessageEvent)?.data;
+      const payload =
+        typeof rawData === "string"
+          ? safeParseJson<{ detail?: string; message?: string }>(rawData)
+          : null;
+      if (payload && (payload.detail || payload.message)) {
+        completed = true;
+        setStreamError(
+          payload.detail ?? payload.message ?? "Simulation error.",
+          currentSimId
+        );
+        source.close();
+      }
+    });
+
     source.onerror = () => {
+      if (disposed) return;
       if (!completed) {
         setStreamError(
-          "Simulation stream interrupted. Check backend connection."
+          "Simulation stream interrupted. Check backend connection.",
+          currentSimId
         );
       }
       source.close();
     };
 
     return () => {
+      disposed = true;
       source.close();
     };
   }, [

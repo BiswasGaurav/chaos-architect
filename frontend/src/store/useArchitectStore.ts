@@ -118,6 +118,7 @@ export interface ArchitectState {
   theme: ThemeMode;
   setTheme: (theme: ThemeMode) => void;
   graphVersion: number;
+  graphLoadSeq: number;
   graphName: string;
   projectId: string | null;
   composeYaml: string | null;
@@ -189,13 +190,17 @@ export interface ArchitectState {
   deleteSelected: () => void;
 
   beginSimulation: (simulationId: string) => void;
-  setStage: (stage: string) => void;
-  setStreamError: (err: string | null) => void;
-  addFinding: (finding: Finding) => void;
-  applyTick: (tick: SimulationTick) => void;
-  addAttackChain: (chain: AttackChain) => void;
-  addPatch: (patch: GraphPatch) => void;
-  finishRun: (score: number, executiveSummary?: string | null) => void;
+  setStage: (stage: string, expectedSimulationId?: string) => void;
+  setStreamError: (err: string | null, expectedSimulationId?: string) => void;
+  addFinding: (finding: Finding, expectedSimulationId?: string) => void;
+  applyTick: (tick: SimulationTick, expectedSimulationId?: string) => void;
+  addAttackChain: (chain: AttackChain, expectedSimulationId?: string) => void;
+  addPatch: (patch: GraphPatch, expectedSimulationId?: string) => void;
+  finishRun: (
+    score: number,
+    executiveSummary?: string | null,
+    expectedSimulationId?: string
+  ) => void;
   resetSimulationOutputs: () => void;
 
   setActiveTickIndex: (index: number) => void;
@@ -220,6 +225,7 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
     set({ theme });
   },
   graphVersion: 0,
+  graphLoadSeq: 0,
   graphName: "Naive AI Wrapper",
   projectId: null,
   composeYaml: null,
@@ -282,13 +288,14 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
   loadGraph: (graph, options) => {
     set((state) => ({
       graphVersion: state.graphVersion + 1,
+      graphLoadSeq: state.graphLoadSeq + 1,
       graphName: graph.name,
       projectId: options?.projectId !== undefined ? options.projectId : null,
-      composeYaml: options?.composeYaml !== undefined ? options.composeYaml : state.composeYaml,
+      composeYaml: options?.composeYaml !== undefined ? options.composeYaml : null,
       scenario: options?.scenario ?? state.scenario,
       targetNodeId: null,
-      nodes: toFlowNodes(graph.nodes),
-      edges: toFlowEdges(graph.edges),
+      nodes: toFlowNodes(graph.nodes ?? []),
+      edges: toFlowEdges(graph.edges ?? []),
       selectedNodeId: null,
       selectedEdgeId: null,
       inspectorTab: "findings",
@@ -313,10 +320,10 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
   toArchitectureGraph: () => {
     const state = get();
     return {
-      name: state.graphName,
+      name: state.graphName.trim() || "Untitled Architecture",
       nodes: state.nodes.map((node) => ({
         id: node.id,
-        label: node.data.label,
+        label: node.data.label.trim() || node.id,
         kind: node.data.kind,
         x: Math.round(node.position.x),
         y: Math.round(node.position.y),
@@ -406,6 +413,10 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
       selectedNodeId: nodeId,
       selectedEdgeId: null,
       inspectorTab: nodeId ? "editor" : state.inspectorTab,
+      nodes: nodeId
+        ? state.nodes
+        : state.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)),
+      edges: state.edges.map((e) => (e.selected ? { ...e, selected: false } : e)),
     })),
 
   selectEdge: (edgeId) =>
@@ -413,6 +424,10 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
       selectedEdgeId: edgeId,
       selectedNodeId: null,
       inspectorTab: edgeId ? "editor" : state.inspectorTab,
+      edges: edgeId
+        ? state.edges
+        : state.edges.map((e) => (e.selected ? { ...e, selected: false } : e)),
+      nodes: state.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)),
     })),
 
   setInspectorTab: (inspectorTab) => set({ inspectorTab }),
@@ -472,6 +487,7 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
     const newNode: ArchitectNode = {
       id: newId,
       type: "serviceNode",
+      selected: true,
       position: pos,
       data: {
         label: idx === 1 ? entry.label : `${entry.label} ${idx}`,
@@ -480,7 +496,11 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
       },
     };
     set((state) => ({
-      nodes: [...state.nodes, newNode],
+      nodes: [
+        ...state.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)),
+        newNode,
+      ],
+      edges: state.edges.map((e) => (e.selected ? { ...e, selected: false } : e)),
       selectedNodeId: newId,
       selectedEdgeId: null,
       inspectorTab: "editor",
@@ -577,18 +597,42 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
       };
     }),
 
-  setStage: (currentStage) => set({ currentStage }),
-  setStreamError: (streamError) => set({ streamError, isStreaming: false }),
-
-  addFinding: (finding) =>
-    set((state) => ({
-      findings: state.findings.some((f) => f.id === finding.id)
-        ? state.findings
-        : [...state.findings, finding],
-    })),
-
-  applyTick: (tick) =>
+  setStage: (currentStage, expectedSimulationId) =>
     set((state) => {
+      if (expectedSimulationId !== undefined && state.simulationId !== expectedSimulationId) {
+        return state;
+      }
+      return { currentStage };
+    }),
+  setStreamError: (streamError, expectedSimulationId) =>
+    set((state) => {
+      if (expectedSimulationId !== undefined && state.simulationId !== expectedSimulationId) {
+        return state;
+      }
+      return {
+        streamError,
+        isStreaming: false,
+        currentStage: streamError ? null : state.currentStage,
+      };
+    }),
+
+  addFinding: (finding, expectedSimulationId) =>
+    set((state) => {
+      if (expectedSimulationId !== undefined && state.simulationId !== expectedSimulationId) {
+        return state;
+      }
+      return {
+        findings: state.findings.some((f) => f.id === finding.id)
+          ? state.findings
+          : [...state.findings, finding],
+      };
+    }),
+
+  applyTick: (tick, expectedSimulationId) =>
+    set((state) => {
+      if (expectedSimulationId !== undefined && state.simulationId !== expectedSimulationId) {
+        return state;
+      }
       const nextTicks = [...state.ticks, tick];
       const nextIndex = nextTicks.length - 1;
       const synced = syncMetricsIntoFlow(
@@ -606,25 +650,38 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
       };
     }),
 
-  addAttackChain: (chain) =>
-    set((state) => ({
-      attackChains: [...state.attackChains, chain],
-    })),
+  addAttackChain: (chain, expectedSimulationId) =>
+    set((state) => {
+      if (expectedSimulationId !== undefined && state.simulationId !== expectedSimulationId) {
+        return state;
+      }
+      return { attackChains: [...state.attackChains, chain] };
+    }),
 
-  addPatch: (patch) =>
-    set((state) => ({
-      patches: state.patches.some((p) => p.id === patch.id)
-        ? state.patches
-        : [...state.patches, patch],
-    })),
+  addPatch: (patch, expectedSimulationId) =>
+    set((state) => {
+      if (expectedSimulationId !== undefined && state.simulationId !== expectedSimulationId) {
+        return state;
+      }
+      return {
+        patches: state.patches.some((p) => p.id === patch.id)
+          ? state.patches
+          : [...state.patches, patch],
+      };
+    }),
 
-  finishRun: (score, executiveSummary) =>
-    set((state) => ({
-      resilienceScore: score,
-      executiveSummary: executiveSummary ?? state.executiveSummary,
-      isStreaming: false,
-      currentStage: "complete",
-    })),
+  finishRun: (score, executiveSummary, expectedSimulationId) =>
+    set((state) => {
+      if (expectedSimulationId !== undefined && state.simulationId !== expectedSimulationId) {
+        return state;
+      }
+      return {
+        resilienceScore: score,
+        executiveSummary: executiveSummary ?? state.executiveSummary,
+        isStreaming: false,
+        currentStage: "complete",
+      };
+    }),
 
   resetSimulationOutputs: () =>
     set((state) => {
@@ -681,20 +738,21 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
       const lastIndex = ticks.length - 1;
       const activeTick = lastIndex >= 0 ? ticks[lastIndex] : null;
       const baseNodes = result.graph
-        ? toFlowNodes(result.graph.nodes)
+        ? toFlowNodes(result.graph.nodes ?? [])
         : state.nodes;
       const baseEdges = result.graph
-        ? toFlowEdges(result.graph.edges)
+        ? toFlowEdges(result.graph.edges ?? [])
         : state.edges;
       const synced = syncMetricsIntoFlow(
         baseNodes,
         baseEdges,
         activeTick,
         [],
-        state.targetNodeId
+        null
       );
       return {
         graphVersion: result.graph ? state.graphVersion + 1 : state.graphVersion,
+        graphLoadSeq: state.graphLoadSeq + 1,
         graphName: result.graph?.name ?? result.graph_name,
         projectId: result.project_id ?? null,
         composeYaml: result.graph ? null : state.composeYaml,
@@ -729,13 +787,13 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
       let nextNodes = [...state.nodes];
       let nextEdges = [...state.edges];
       let bumpGraphVersion = false;
+      let targetMatched = false;
 
       if (patch.action === "set_edge_timeout") {
         const exactMatch = nextEdges.some((e) => e.id === patch.target_id);
         const [origSrc, origDst] = patch.target_id.includes("->")
           ? patch.target_id.split("->")
           : [null, null];
-        // If insert_node_before already split origSrc->origDst via an inserted node, apply timeout to both segments
         const bridgedNodes =
           !exactMatch && origSrc && origDst
             ? new Set(
@@ -756,69 +814,73 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
             origDst &&
             ((edge.source === origSrc && bridgedNodes.has(edge.target)) ||
               (bridgedNodes.has(edge.source) && edge.target === origDst));
-          return matchesDirect || matchesBridge
-            ? {
-                ...edge,
-                data: {
-                  kind: edge.data?.kind ?? "sync_http",
-                  timeout_ms: patch.timeout_ms ?? 5000,
-                  retries: edge.data?.retries ?? 1,
-                  traffic_multiplier: edge.data?.traffic_multiplier ?? 1,
-                },
-              }
-            : edge;
+          if (!matchesDirect && !matchesBridge) return edge;
+          targetMatched = true;
+          return {
+            ...edge,
+            data: {
+              ...edge.data,
+              kind: edge.data?.kind ?? "sync_http",
+              timeout_ms: patch.timeout_ms && patch.timeout_ms >= 1 ? patch.timeout_ms : 5000,
+              retries: edge.data?.retries ?? 1,
+              traffic_multiplier: edge.data?.traffic_multiplier ?? 1,
+            },
+          };
         });
       } else if (patch.action === "increase_replicas") {
-        nextNodes = nextNodes.map((node) =>
-          node.id === patch.target_id
-            ? {
-                ...node,
-                data: {
-                  ...node.data,
-                  config: {
-                    ...node.data.config,
-                    replicas: Math.max(node.data.config.replicas, patch.replicas ?? 3),
-                  },
-                },
-              }
-            : node
-        );
+        nextNodes = nextNodes.map((node) => {
+          if (node.id !== patch.target_id) return node;
+          targetMatched = true;
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              config: {
+                ...node.data.config,
+                replicas: Math.max(
+                  node.data.config.replicas,
+                  patch.replicas && patch.replicas >= 1 ? patch.replicas : 3
+                ),
+              },
+            },
+          };
+        });
       } else if (patch.action === "enable_rate_limit") {
-        nextNodes = nextNodes.map((node) =>
-          node.id === patch.target_id
-            ? {
-                ...node,
-                data: {
-                  ...node.data,
-                  config: { ...node.data.config, has_rate_limit: true },
-                },
-              }
-            : node
-        );
+        nextNodes = nextNodes.map((node) => {
+          if (node.id !== patch.target_id) return node;
+          targetMatched = true;
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              config: { ...node.data.config, has_rate_limit: true },
+            },
+          };
+        });
       } else if (patch.action === "enable_auth") {
-        nextNodes = nextNodes.map((node) =>
-          node.id === patch.target_id
-            ? {
-                ...node,
-                data: {
-                  ...node.data,
-                  config: { ...node.data.config, has_auth: true },
-                },
-              }
-            : node
-        );
+        nextNodes = nextNodes.map((node) => {
+          if (node.id !== patch.target_id) return node;
+          targetMatched = true;
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              config: { ...node.data.config, has_auth: true },
+            },
+          };
+        });
       } else if (patch.action === "make_private") {
-        nextNodes = nextNodes.map((node) =>
-          node.id === patch.target_id
-            ? {
-                ...node,
-                data: {
-                  ...node.data,
-                  config: { ...node.data.config, is_public: false },
-                },
-              }
-            : node
-        );
+        nextNodes = nextNodes.map((node) => {
+          if (node.id !== patch.target_id) return node;
+          targetMatched = true;
+          return {
+            ...node,
+            data: {
+              ...node.data,
+              config: { ...node.data.config, is_public: false },
+            },
+          };
+        });
         const internetIds = new Set(
           nextNodes.filter((n) => n.data.kind === "internet").map((n) => n.id)
         );
@@ -829,6 +891,7 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
       } else if (patch.action === "insert_node_before") {
         const targetNode = nextNodes.find((n) => n.id === patch.target_id);
         if (targetNode) {
+          targetMatched = true;
           const kind: NodeKind = (patch.new_node_kind as NodeKind) || "rate_limiter";
           const entry = getCatalogEntry(kind);
           const existingIds = new Set(nextNodes.map((n) => n.id));
@@ -872,7 +935,7 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
               y: insertedY,
             },
             data: {
-              label: entry.label,
+              label: idx === 1 ? entry.label : `${entry.label} ${idx}`,
               kind,
               config: { ...entry.defaultConfig },
             },
@@ -904,6 +967,7 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
                 id: rewrittenId,
                 target: newId,
                 data: {
+                  ...edge.data,
                   kind: edge.data?.kind ?? "sync_http",
                   timeout_ms: edge.data?.timeout_ms ?? 3000,
                   retries: edge.data?.retries ?? 0,
@@ -928,7 +992,7 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
               target: targetNode.id,
               type: "trafficEdge",
               data: {
-                kind: "sync_http",
+                kind: patch.edge_kind ?? "sync_http",
                 timeout_ms: 3000,
                 retries: 1,
                 traffic_multiplier: 1,
@@ -947,6 +1011,8 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
           };
         }
       }
+
+      if (!targetMatched) return state;
 
       return {
         graphVersion: bumpGraphVersion ? state.graphVersion + 1 : state.graphVersion,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FileCode, UploadSimple } from "@phosphor-icons/react";
 import { parseComposeYaml } from "@/lib/api";
 import { useArchitectStore } from "@/store/useArchitectStore";
@@ -22,23 +22,46 @@ const SAMPLE_COMPOSE = `services:
     image: postgres:16-alpine
 `;
 
+const MAX_COMPOSE_BYTES = 256 * 1024;
+
 export function ComposeUploader() {
   const [yamlText, setYamlText] = useState(SAMPLE_COMPOSE);
   const [isDragging, setIsDragging] = useState(false);
   const [isParsing, setIsParsing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const parseControllerRef = useRef<AbortController | null>(null);
 
   const loadGraph = useArchitectStore((s) => s.loadGraph);
+  const isStreaming = useArchitectStore((s) => s.isStreaming);
+
+  useEffect(() => {
+    return () => {
+      parseControllerRef.current?.abort();
+    };
+  }, []);
 
   async function handleParse(sourceText: string) {
+    if (isParsing || isStreaming) return;
+    if (sourceText.length > MAX_COMPOSE_BYTES) {
+      setError("Docker Compose YAML exceeds the 256 KB limit.");
+      return;
+    }
+    parseControllerRef.current?.abort();
+    const controller = new AbortController();
+    parseControllerRef.current = controller;
     setError(null);
     setIsParsing(true);
     try {
-      const graph = await parseComposeYaml(sourceText, "Imported Compose Stack");
+      const graph = await parseComposeYaml(
+        sourceText,
+        "Imported Compose Stack",
+        controller.signal
+      );
       loadGraph(graph, { projectId: null, composeYaml: sourceText });
       setExpanded(false);
     } catch (err) {
+      if ((err as Error)?.name === "AbortError") return;
       setError(
         err instanceof Error ? err.message : "Failed to parse compose YAML."
       );
@@ -48,6 +71,11 @@ export function ComposeUploader() {
   }
 
   function handleFileRead(file: File) {
+    if (isParsing || isStreaming) return;
+    if (file.size > MAX_COMPOSE_BYTES) {
+      setError("Selected file exceeds the 256 KB maximum size.");
+      return;
+    }
     setError(null);
     const reader = new FileReader();
     reader.onload = () => {
@@ -97,6 +125,7 @@ export function ComposeUploader() {
         <input
           type="file"
           accept=".yml,.yaml"
+          disabled={isParsing || isStreaming}
           aria-label="Browse local docker-compose.yml file"
           className="sr-only"
           onChange={(e) => {
@@ -131,7 +160,7 @@ export function ComposeUploader() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              disabled={isParsing}
+              disabled={isParsing || isStreaming}
               onClick={() => void handleParse(yamlText)}
               className="btn-primary flex-1 py-1.5 px-3 text-[11.5px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >

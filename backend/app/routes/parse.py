@@ -58,14 +58,16 @@ def export_report(payload: ReportExportRequest) -> ReportExportResponse:
         lines.extend([
             "## Executive Summary",
             "",
-            payload.report.executive_summary,
+            _md_inline(payload.report.executive_summary),
             "",
         ])
 
     lines.extend(["## Deterministic Findings", ""])
     if payload.findings:
         for finding in payload.findings:
-            lines.append(f"- **[{finding.severity.upper()}] {finding.title}** — {finding.description}")
+            lines.append(
+                f"- **[{finding.severity.upper()}] {_md_inline(finding.title)}** — {_md_inline(finding.description)}"
+            )
     else:
         lines.append("- No critical structural vulnerabilities detected.")
     lines.append("")
@@ -91,18 +93,22 @@ def export_report(payload: ReportExportRequest) -> ReportExportResponse:
     if payload.report and payload.report.attack_chains:
         lines.extend(["## Adversarial Red-Team Attack Chains", ""])
         for idx, chain in enumerate(payload.report.attack_chains, start=1):
-            lines.append(f"### {idx}. {chain.title} (`{chain.severity.upper()}`)")
-            lines.append(f"- **Entry:** `{chain.attacker_entry_node}`")
-            lines.append(f"- **Compromised Nodes:** {', '.join(f'`{n}`' for n in chain.compromised_nodes) or 'None'}")
-            lines.append(f"- **Impact:** {chain.estimated_impact}")
+            lines.append(f"### {idx}. {_md_inline(chain.title)} (`{chain.severity.upper()}`)")
+            lines.append(f"- **Entry:** `{_md_inline(chain.attacker_entry_node)}`")
+            lines.append(
+                f"- **Compromised Nodes:** {', '.join(f'`{_md_inline(n)}`' for n in chain.compromised_nodes) or 'None'}"
+            )
+            lines.append(f"- **Impact:** {_md_inline(chain.estimated_impact)}")
             for step_num, step in enumerate(chain.step_by_step_exploit, start=1):
-                lines.append(f"  {step_num}. {step}")
+                lines.append(f"  {step_num}. {_md_inline(step)}")
             lines.append("")
 
     if payload.report and payload.report.suggested_patches:
         lines.extend(["## Recommended Remediations", ""])
         for patch in payload.report.suggested_patches:
-            lines.append(f"- **{patch.title}** (`{patch.action}` on `{patch.target_id}`): {patch.explanation}")
+            lines.append(
+                f"- **{_md_inline(patch.title)}** (`{patch.action}` on `{_md_inline(patch.target_id)}`): {_md_inline(patch.explanation)}"
+            )
         lines.append("")
 
     return ReportExportResponse(markdown="\n".join(lines))

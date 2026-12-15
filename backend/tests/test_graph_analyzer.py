@@ -65,3 +65,32 @@ def test_analyzer_detects_exposure_from_secondary_internet_node():
     ids = {f.id for f in findings}
     assert "exposed-db" in ids
     assert "spof-db" in ids
+
+
+def test_analyzer_catches_unauthenticated_api_behind_load_balancer_and_no_internet_spof():
+    graph = ArchitectureGraph(
+        name="Proxied Exposed API",
+        nodes=[
+            ArchNode(id="internet", label="Internet", kind="internet", config=NodeConfig(is_public=True)),
+            ArchNode(id="lb", label="Nginx", kind="load_balancer", config=NodeConfig(is_public=True, has_auth=False, replicas=2)),
+            ArchNode(id="api", label="API", kind="api_service", config=NodeConfig(is_public=False, has_auth=False, has_rate_limit=False, replicas=2)),
+            ArchNode(id="db", label="DB", kind="database", config=NodeConfig(is_public=False, replicas=1)),
+        ],
+        edges=[
+            ArchEdge(id="internet->lb", source="internet", target="lb", kind="sync_http", timeout_ms=2000),
+            ArchEdge(id="lb->api", source="lb", target="api", kind="sync_http", timeout_ms=2000),
+            ArchEdge(id="api->db", source="api", target="db", kind="db_query"),
+        ],
+    )
+    ids = {f.id for f in analyze_structure(graph)}
+    assert "no-ratelimit-api" in ids
+    assert "unauth-path-api" in ids
+    assert "spof-db" in ids
+
+    no_internet_graph = graph.model_copy(
+        update={
+            "nodes": [n for n in graph.nodes if n.kind != "internet"],
+            "edges": [e for e in graph.edges if e.source != "internet"],
+        }
+    )
+    assert any(f.id == "spof-db" for f in analyze_structure(no_internet_graph))

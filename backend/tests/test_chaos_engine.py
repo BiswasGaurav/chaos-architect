@@ -150,3 +150,24 @@ async def test_cyclic_graph_and_secondary_internet_node_simulate_cleanly():
     assert ticks[0].metrics["api"].incoming_rps > 0
     assert ticks[0].metrics["worker"].incoming_rps > 0
 
+
+@pytest.mark.asyncio
+async def test_pure_cycle_without_internet_and_high_multiplier_no_overflow():
+    graph = ArchitectureGraph(
+        name="Pure Cycle",
+        nodes=[
+            ArchNode(id="a", label="A", kind="api_service", config=NodeConfig(max_rps=500, is_public=True, replicas=1)),
+            ArchNode(id="b", label="B", kind="worker", config=NodeConfig(max_rps=500, replicas=1)),
+        ],
+        edges=[
+            ArchEdge(id="a->b", source="a", target="b", kind="sync_http", timeout_ms=1000, traffic_multiplier=999.0),
+            ArchEdge(id="b->a", source="b", target="a", kind="sync_http", timeout_ms=1000, traffic_multiplier=999.0),
+        ],
+    )
+    ticks = [
+        t async for t in run_chaos_simulation(graph, scenario="traffic_spike", base_rps=50000, step_delay_s=0)
+    ]
+    assert len(ticks) == 8
+    assert ticks[0].metrics["a"].incoming_rps > 0
+    assert ticks[-1].metrics["b"].incoming_rps <= 1_000_000_000.0
+

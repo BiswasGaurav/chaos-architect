@@ -178,3 +178,38 @@ services:
     assert "REQUIRE_AUTH" in exported.hardened_yaml
     assert "./app:/app" in exported.hardened_yaml
 
+
+def test_compose_parser_blocks_yaml_bomb_and_handles_openai_container_numeric_keys_and_require_auth():
+    bomb = "a: &a [1,1,1,1,1]\nb: &b [*a,*a,*a,*a,*a]\nc: &c [*b,*b,*b,*b,*b]\nd: &d [*c,*c,*c,*c,*c]\ne: &e [*d,*d,*d,*d,*d]\nf: &f [*e,*e,*e,*e,*e]\nservices:\n  api:\n    environment: *f\n"
+    with pytest.raises(ValueError):
+        parse_compose_to_graph(bomb)
+
+    yaml_text = """
+services:
+  123:
+    image: postgres:16-alpine
+  api:
+    image: python:3.14-slim
+    ports:
+      - "8000:8000"
+    environment:
+      OPENAI_API_KEY: "test"
+      REQUIRE_AUTH: "true"
+    depends_on:
+      - 123
+  openai-llm:
+    image: vllm/vllm-openai:latest
+    ports:
+      - "8080:8080"
+"""
+    graph = parse_compose_to_graph(yaml_text)
+    node_map = {n.id: n for n in graph.nodes}
+    edge_map = {e.id: e for e in graph.edges}
+
+    assert node_map["api"].config.has_auth is True
+    assert edge_map["api->123"].kind == "db_query"
+    assert edge_map["api->openai-llm"].kind == "sync_http"
+
+    exported = export_hardened_compose(graph, original_yaml=yaml_text)
+    assert "vllm/vllm-openai:latest" in exported.hardened_yaml
+

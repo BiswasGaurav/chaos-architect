@@ -13,7 +13,7 @@
   --border-strong: #C8C7C2;
   --text-primary: #111111;
   --text-body: #2F3437;
-  --text-muted: #787774;
+  --text-muted: #5E5D5A;
 
   --btn-primary-bg: #111111;
   --btn-primary-fg: #FFFFFF;
@@ -23,7 +23,7 @@
   --kbd-dark-fg: #D4D4D4;
 
   --canvas-dot: #D9D8D3;
-  --edge-idle: #C8C7C2;
+  --edge-idle: #8D8C87;
   --ambient-spot: #956400;
   --modal-backdrop: rgba(17, 17, 17, 0.25);
 
@@ -40,7 +40,7 @@
   --pastel-green-border: #B7D4B3;
 
   --pastel-yellow-bg: #FBF3DB;
-  --pastel-yellow-fg: #956400;
+  --pastel-yellow-fg: #825500;
   --pastel-yellow-border: #E6D095;
 }
 
@@ -55,7 +55,7 @@
   --border-strong: #9A7D5E;
   --text-primary: #2B1A0E;
   --text-body: #4A3120;
-  --text-muted: #785B43;
+  --text-muted: #5E442F;
 
   --btn-primary-bg: #5B3920;
   --btn-primary-fg: #FBF6EE;
@@ -65,7 +65,7 @@
   --kbd-dark-fg: #F7EFE4;
 
   --canvas-dot: #B9A185;
-  --edge-idle: #9A7D5E;
+  --edge-idle: #85684B;
   --ambient-spot: #7A4B1D;
   --modal-backdrop: rgba(43, 26, 14, 0.34);
 
@@ -107,7 +107,7 @@
   --kbd-dark-fg: #D6D4CE;
 
   --canvas-dot: #30302B;
-  --edge-idle: #4A4A43;
+  --edge-idle: #65655C;
   --ambient-spot: #C99846;
   --modal-backdrop: rgba(0, 0, 0, 0.58);
 
@@ -300,6 +300,14 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
   .edge-animated {
     animation: none;
     stroke-dasharray: 6 6;

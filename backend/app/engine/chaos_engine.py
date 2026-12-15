@@ -1,6 +1,7 @@
 import asyncio
 from collections import deque
 from collections.abc import AsyncIterator
+import math
 import networkx as nx
 from app.engine.graph_analyzer import build_nx_graph
 from app.models.graph import ArchitectureGraph
@@ -12,6 +13,15 @@ from app.models.simulation import (
     ScenarioType,
     SimulationTick,
 )
+
+
+_MAX_SIMULATED_RPS = 1_000_000_000.0
+
+
+def _clamp_rps(value: float) -> float:
+    if not math.isfinite(value):
+        return _MAX_SIMULATED_RPS
+    return min(max(0.0, value), _MAX_SIMULATED_RPS)
 
 
 def _scenario_multiplier(scenario: ScenarioType, tick: int) -> float:
@@ -70,11 +80,13 @@ async def run_chaos_simulation(
             for node in internet_nodes:
                 rps_map[node.id] = internet_rps
         else:
-            # Fallback if user deleted the internet node: seed public/entry root nodes
-            entry_nodes = [
-                n for n in graph.nodes
-                if g.in_degree(n.id) == 0 and n.config.is_public
-            ] or [n for n in graph.nodes if g.in_degree(n.id) == 0]
+            # Fallback if user deleted the internet node: seed public/entry root nodes (including pure cycles)
+            entry_nodes = (
+                [n for n in graph.nodes if g.in_degree(n.id) == 0 and n.config.is_public]
+                or [n for n in graph.nodes if g.in_degree(n.id) == 0]
+                or [n for n in graph.nodes if n.config.is_public]
+                or graph.nodes[:1]
+            )
             for node in entry_nodes:
                 rps_map[node.id] = internet_rps
 
@@ -94,7 +106,7 @@ async def run_chaos_simulation(
 
         for node_id in order:
             node = node_map[node_id]
-            in_rps = rps_map.get(node_id, 0.0)
+            in_rps = _clamp_rps(rps_map.get(node_id, 0.0))
             capacity = node.config.max_rps * node.config.replicas
 
             forced_crash = (
@@ -189,8 +201,8 @@ async def run_chaos_simulation(
                 elif caller_lost_cache and edge.kind == "db_query":
                     forwarded *= 4.0
 
-                edge_forwarded[edge.id] = round(forwarded, 1)
-                rps_map[dst] = rps_map.get(dst, 0.0) + forwarded
+                edge_forwarded[edge.id] = round(_clamp_rps(forwarded), 1)
+                rps_map[dst] = _clamp_rps(rps_map.get(dst, 0.0) + forwarded)
 
         # Reverse fixed-point convergence pass: propagate synchronous hangs upstream when timeout_ms is None
         changed = True
