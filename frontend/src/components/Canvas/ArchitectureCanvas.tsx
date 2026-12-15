@@ -1,0 +1,167 @@
+"use client";
+
+import { useCallback, useEffect, useRef } from "react";
+import {
+  Background,
+  BackgroundVariant,
+  Controls,
+  MiniMap,
+  ReactFlow,
+  ReactFlowProvider,
+  useNodesInitialized,
+  useReactFlow,
+  type EdgeTypes,
+  type NodeTypes,
+} from "@xyflow/react";
+import { ServiceNode } from "@/components/Canvas/ServiceNode";
+import { TrafficEdge } from "@/components/Canvas/TrafficEdge";
+import { useArchitectStore } from "@/store/useArchitectStore";
+import type { ArchitectEdge, ArchitectNode, NodeKind } from "@/types/chaos";
+
+const nodeTypes: NodeTypes = {
+  serviceNode: ServiceNode,
+};
+
+const edgeTypes: EdgeTypes = {
+  trafficEdge: TrafficEdge,
+};
+
+const THEME_CANVAS_COLORS = {
+  light: {
+    dot: "#D9D8D3",
+    mask: "rgba(251, 251, 250, 0.72)",
+    idle: "#EAEAEA",
+    healthy: "#B7D4B3",
+    degraded: "#E6D095",
+    crashed: "#EFC2C4",
+  },
+  beige: {
+    dot: "#B9A185",
+    mask: "rgba(234, 220, 201, 0.74)",
+    idle: "#C7B093",
+    healthy: "#B0C5A4",
+    degraded: "#D4B77C",
+    crashed: "#D5A39B",
+  },
+  dark: {
+    dot: "#30302B",
+    mask: "rgba(18, 18, 17, 0.74)",
+    idle: "#2C2C28",
+    healthy: "#2B4530",
+    degraded: "#483C20",
+    crashed: "#522A2C",
+  },
+} as const;
+
+function CanvasInner() {
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const { screenToFlowPosition, fitView } = useReactFlow();
+  const nodesInitialized = useNodesInitialized();
+  const fittedVersionRef = useRef<number>(0);
+
+  const theme = useArchitectStore((s) => s.theme);
+  const graphVersion = useArchitectStore((s) => s.graphVersion);
+  const nodes = useArchitectStore((s) => s.nodes);
+
+  useEffect(() => {
+    if (!nodesInitialized || graphVersion === 0) return;
+    if (fittedVersionRef.current === graphVersion) return;
+    fittedVersionRef.current = graphVersion;
+    const timer = window.setTimeout(() => {
+      void fitView({ padding: "14%", maxZoom: 0.94, duration: 180 });
+    }, 30);
+    return () => window.clearTimeout(timer);
+  }, [nodesInitialized, graphVersion, fitView]);
+  const edges = useArchitectStore((s) => s.edges);
+  const onNodesChange = useArchitectStore((s) => s.onNodesChange);
+  const onEdgesChange = useArchitectStore((s) => s.onEdgesChange);
+  const onConnect = useArchitectStore((s) => s.onConnect);
+  const selectNode = useArchitectStore((s) => s.selectNode);
+  const selectEdge = useArchitectStore((s) => s.selectEdge);
+  const addNodeFromPalette = useArchitectStore((s) => s.addNodeFromPalette);
+
+  const palette = THEME_CANVAS_COLORS[theme];
+
+  const onDragOver = useCallback((event: React.DragEvent) => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+  }, []);
+
+  const onDrop = useCallback(
+    (event: React.DragEvent) => {
+      event.preventDefault();
+      const kind = event.dataTransfer.getData(
+        "application/chaos-node-kind"
+      ) as NodeKind;
+      if (!kind) return;
+      const position = screenToFlowPosition({
+        x: event.clientX,
+        y: event.clientY,
+      });
+      addNodeFromPalette(kind, {
+        x: Math.round(position.x - 108),
+        y: Math.round(position.y - 36),
+      });
+    },
+    [screenToFlowPosition, addNodeFromPalette]
+  );
+
+  return (
+    <div ref={wrapperRef} className="w-full h-full">
+      <ReactFlow<ArchitectNode, ArchitectEdge>
+        className={theme === "dark" ? "dark" : "light"}
+        nodes={nodes}
+        edges={edges}
+        nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
+        onNodesChange={onNodesChange}
+        onEdgesChange={onEdgesChange}
+        onConnect={onConnect}
+        onNodeClick={(_, node) => selectNode(node.id)}
+        onEdgeClick={(_, edge) => selectEdge(edge.id)}
+        onPaneClick={() => {
+          selectNode(null);
+          selectEdge(null);
+        }}
+        onDragOver={onDragOver}
+        onDrop={onDrop}
+        fitView
+        fitViewOptions={{ padding: "14%", maxZoom: 0.94 }}
+        minZoom={0.35}
+        maxZoom={1.7}
+        deleteKeyCode={["Backspace", "Delete"]}
+      >
+        <Background
+          variant={BackgroundVariant.Dots}
+          color={palette.dot}
+          bgColor="var(--bg-canvas)"
+          gap={22}
+          size={1.25}
+        />
+        <Controls position="bottom-right" showInteractive={false} />
+        <MiniMap<ArchitectNode>
+          position="top-left"
+          pannable
+          zoomable
+          style={{ width: 144, height: 94 }}
+          nodeColor={(node) => {
+            const status = node.data?.metric?.status;
+            if (status === "crashed") return palette.crashed;
+            if (status === "degraded") return palette.degraded;
+            if (status === "healthy") return palette.healthy;
+            return palette.idle;
+          }}
+          maskColor={palette.mask}
+        />
+      </ReactFlow>
+    </div>
+  );
+}
+
+export function ArchitectureCanvas() {
+  return (
+    <ReactFlowProvider>
+      <CanvasInner />
+    </ReactFlowProvider>
+  );
+}

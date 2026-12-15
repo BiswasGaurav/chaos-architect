@@ -1,0 +1,1653 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "ChaosArchitect API",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/templates": {
+      "get": {
+        "tags": [
+          "templates"
+        ],
+        "summary": "List Templates",
+        "description": "Return curated starter architectures for immediate chaos testing.",
+        "operationId": "list_templates_api_templates_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TemplateItem"
+                  },
+                  "type": "array",
+                  "title": "Response List Templates Api Templates Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/parse/compose": {
+      "post": {
+        "tags": [
+          "parse-export"
+        ],
+        "summary": "Parse Compose",
+        "description": "Parse docker-compose YAML text into an ArchitectureGraph.",
+        "operationId": "parse_compose_api_parse_compose_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComposeParseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchitectureGraph"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/export/compose": {
+      "post": {
+        "tags": [
+          "parse-export"
+        ],
+        "summary": "Export Compose",
+        "description": "Generate hardened docker-compose.yml and unified diff from current graph.",
+        "operationId": "export_compose_api_export_compose_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComposeExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComposeExportResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/export/report": {
+      "post": {
+        "tags": [
+          "parse-export"
+        ],
+        "summary": "Export Report",
+        "description": "Render a structured Markdown Pre-Mortem Incident Report.",
+        "operationId": "export_report_api_export_report_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportExportResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "List Projects",
+        "description": "List saved architecture projects ordered by most recently updated.",
+        "operationId": "list_projects_api_projects_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectSummary"
+                  },
+                  "type": "array",
+                  "title": "Response List Projects Api Projects Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Save Project",
+        "description": "Create or update a saved architecture project in SQLite.",
+        "operationId": "save_project_api_projects_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Get Project",
+        "description": "Load a saved architecture project by ID.",
+        "operationId": "get_project_api_projects__project_id__get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Delete Project",
+        "description": "Delete a saved architecture project.",
+        "operationId": "delete_project_api_projects__project_id__delete",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Delete Project Api Projects  Project Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/simulations": {
+      "get": {
+        "tags": [
+          "simulations"
+        ],
+        "summary": "List Simulations",
+        "description": "Return recent simulation runs ordered newest first.",
+        "operationId": "list_simulations_api_simulations_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SimulationSummary"
+                  },
+                  "type": "array",
+                  "title": "Response List Simulations Api Simulations Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "simulations"
+        ],
+        "summary": "Create Simulation",
+        "description": "Persist a simulation request and return its ID for SSE streaming.",
+        "operationId": "create_simulation_api_simulations_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSimulationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateSimulationResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/simulations/{simulation_id}": {
+      "get": {
+        "tags": [
+          "simulations"
+        ],
+        "summary": "Get Simulation",
+        "description": "Fetch a stored simulation run and its findings, ticks, and report.",
+        "operationId": "get_simulation_api_simulations__simulation_id__get",
+        "parameters": [
+          {
+            "name": "simulation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Simulation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimulationResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/simulations/{simulation_id}/stream": {
+      "get": {
+        "tags": [
+          "simulations"
+        ],
+        "summary": "Stream Simulation",
+        "description": "Stream static findings, live cascade ticks, and red-team outputs over SSE.",
+        "operationId": "stream_simulation_api_simulations__simulation_id__stream_get",
+        "parameters": [
+          {
+            "name": "simulation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Simulation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/event-stream": {
+                "itemSchema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "string"
+                    },
+                    "event": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "retry": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Health Check",
+        "description": "Liveness check endpoint.",
+        "operationId": "health_check_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Health Check Health Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ArchEdge": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "target": {
+            "type": "string",
+            "title": "Target"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "sync_http",
+              "async_queue",
+              "cache_lookup",
+              "db_query"
+            ],
+            "title": "Kind",
+            "default": "sync_http"
+          },
+          "timeout_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout Ms"
+          },
+          "retries": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Retries",
+            "default": 0
+          },
+          "traffic_multiplier": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Traffic Multiplier",
+            "default": 1.0
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "source",
+          "target"
+        ],
+        "title": "ArchEdge",
+        "description": "Directed dependency edge connecting two architecture nodes."
+      },
+      "ArchNode": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "internet",
+              "load_balancer",
+              "rate_limiter",
+              "api_service",
+              "worker",
+              "queue",
+              "cache",
+              "database",
+              "external_ai",
+              "external_api"
+            ],
+            "title": "Kind"
+          },
+          "x": {
+            "type": "number",
+            "title": "X",
+            "default": 0.0
+          },
+          "y": {
+            "type": "number",
+            "title": "Y",
+            "default": 0.0
+          },
+          "config": {
+            "$ref": "#/components/schemas/NodeConfig"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "kind"
+        ],
+        "title": "ArchNode",
+        "description": "Single node on the interactive architecture canvas."
+      },
+      "ArchitectureGraph": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "default": "Untitled Architecture"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/ArchNode"
+            },
+            "type": "array",
+            "title": "Nodes"
+          },
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/ArchEdge"
+            },
+            "type": "array",
+            "title": "Edges"
+          }
+        },
+        "type": "object",
+        "required": [
+          "nodes",
+          "edges"
+        ],
+        "title": "ArchitectureGraph",
+        "description": "Complete system topology graph."
+      },
+      "AttackChain": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low"
+            ],
+            "title": "Severity",
+            "default": "high"
+          },
+          "attacker_entry_node": {
+            "type": "string",
+            "title": "Attacker Entry Node"
+          },
+          "compromised_nodes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Compromised Nodes"
+          },
+          "step_by_step_exploit": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Step By Step Exploit"
+          },
+          "estimated_impact": {
+            "type": "string",
+            "title": "Estimated Impact"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "attacker_entry_node",
+          "compromised_nodes",
+          "step_by_step_exploit",
+          "estimated_impact"
+        ],
+        "title": "AttackChain",
+        "description": "Multi-step adversarial exploit or failure narrative."
+      },
+      "ComposeExportRequest": {
+        "properties": {
+          "graph": {
+            "$ref": "#/components/schemas/ArchitectureGraph"
+          },
+          "original_yaml": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Yaml"
+          }
+        },
+        "type": "object",
+        "required": [
+          "graph"
+        ],
+        "title": "ComposeExportRequest",
+        "description": "Graph and optional baseline YAML to synthesize hardened compose diff."
+      },
+      "ComposeExportResponse": {
+        "properties": {
+          "hardened_yaml": {
+            "type": "string",
+            "title": "Hardened Yaml"
+          },
+          "unified_diff": {
+            "type": "string",
+            "title": "Unified Diff"
+          },
+          "changes_summary": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Changes Summary"
+          }
+        },
+        "type": "object",
+        "required": [
+          "hardened_yaml",
+          "unified_diff",
+          "changes_summary"
+        ],
+        "title": "ComposeExportResponse",
+        "description": "Hardened docker-compose output and unified diff."
+      },
+      "ComposeParseRequest": {
+        "properties": {
+          "yaml_text": {
+            "type": "string",
+            "title": "Yaml Text"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "yaml_text"
+        ],
+        "title": "ComposeParseRequest",
+        "description": "Input YAML string for docker-compose parsing."
+      },
+      "CreateSimulationRequest": {
+        "properties": {
+          "graph": {
+            "$ref": "#/components/schemas/ArchitectureGraph"
+          },
+          "scenario": {
+            "type": "string",
+            "enum": [
+              "traffic_spike",
+              "kill_cache",
+              "external_hang",
+              "cost_abuse",
+              "security_red_team"
+            ],
+            "title": "Scenario"
+          },
+          "base_rps": {
+            "type": "integer",
+            "maximum": 50000.0,
+            "minimum": 10.0,
+            "title": "Base Rps",
+            "default": 200
+          },
+          "target_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Node Id"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "graph",
+          "scenario"
+        ],
+        "title": "CreateSimulationRequest",
+        "description": "Payload to enqueue a new simulation run."
+      },
+      "CreateSimulationResponse": {
+        "properties": {
+          "simulation_id": {
+            "type": "string",
+            "title": "Simulation Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "simulation_id"
+        ],
+        "title": "CreateSimulationResponse",
+        "description": "Response containing the newly persisted simulation identifier."
+      },
+      "EdgeTickMetric": {
+        "properties": {
+          "edge_id": {
+            "type": "string",
+            "title": "Edge Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "healthy",
+              "bottleneck",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "rps": {
+            "type": "number",
+            "title": "Rps"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "edge_id",
+          "status",
+          "rps"
+        ],
+        "title": "EdgeTickMetric",
+        "description": "Per-edge traffic and saturation snapshot at a given simulation tick."
+      },
+      "Finding": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low"
+            ],
+            "title": "Severity"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "affected_node_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Affected Node Ids"
+          },
+          "affected_edge_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Affected Edge Ids"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "deterministic",
+              "ai_red_team"
+            ],
+            "title": "Source",
+            "default": "deterministic"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "severity",
+          "title",
+          "description",
+          "affected_node_ids"
+        ],
+        "title": "Finding",
+        "description": "Static or adversarial structural vulnerability finding."
+      },
+      "GraphPatch": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "explanation": {
+            "type": "string",
+            "title": "Explanation"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "insert_node_before",
+              "set_edge_timeout",
+              "increase_replicas",
+              "enable_rate_limit",
+              "make_private",
+              "enable_auth"
+            ],
+            "title": "Action"
+          },
+          "target_id": {
+            "type": "string",
+            "title": "Target Id"
+          },
+          "new_node_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "internet",
+                  "load_balancer",
+                  "rate_limiter",
+                  "api_service",
+                  "worker",
+                  "queue",
+                  "cache",
+                  "database",
+                  "external_ai",
+                  "external_api"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Node Kind"
+          },
+          "timeout_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout Ms"
+          },
+          "replicas": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replicas"
+          },
+          "edge_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "sync_http",
+                  "async_queue",
+                  "cache_lookup",
+                  "db_query"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edge Kind"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "explanation",
+          "action",
+          "target_id"
+        ],
+        "title": "GraphPatch",
+        "description": "Executable mutation applied to the React Flow canvas by Zustand."
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "NodeConfig": {
+        "properties": {
+          "max_rps": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Max Rps",
+            "default": 500
+          },
+          "latency_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Latency Ms",
+            "default": 20
+          },
+          "cost_per_1k_calls": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Cost Per 1K Calls",
+            "default": 0.0
+          },
+          "is_public": {
+            "type": "boolean",
+            "title": "Is Public",
+            "default": false
+          },
+          "has_auth": {
+            "type": "boolean",
+            "title": "Has Auth",
+            "default": true
+          },
+          "has_rate_limit": {
+            "type": "boolean",
+            "title": "Has Rate Limit",
+            "default": false
+          },
+          "replicas": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Replicas",
+            "default": 1
+          }
+        },
+        "type": "object",
+        "title": "NodeConfig",
+        "description": "Operational and security configuration for an architecture node."
+      },
+      "NodeTickMetric": {
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "title": "Node Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "healthy",
+              "degraded",
+              "crashed"
+            ],
+            "title": "Status"
+          },
+          "incoming_rps": {
+            "type": "number",
+            "title": "Incoming Rps"
+          },
+          "utilization_pct": {
+            "type": "number",
+            "title": "Utilization Pct"
+          },
+          "estimated_cost_per_hr": {
+            "type": "number",
+            "title": "Estimated Cost Per Hr",
+            "default": 0.0
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "node_id",
+          "status",
+          "incoming_rps",
+          "utilization_pct"
+        ],
+        "title": "NodeTickMetric",
+        "description": "Per-node telemetry snapshot at a given simulation tick."
+      },
+      "ProjectCreateRequest": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "graph": {
+            "$ref": "#/components/schemas/ArchitectureGraph"
+          },
+          "compose_yaml": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compose Yaml"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "graph"
+        ],
+        "title": "ProjectCreateRequest",
+        "description": "Payload to create or update a saved architecture project."
+      },
+      "ProjectDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "graph": {
+            "$ref": "#/components/schemas/ArchitectureGraph"
+          },
+          "compose_yaml": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compose Yaml"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "graph",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ProjectDetail",
+        "description": "Full saved architecture project including graph and optional YAML."
+      },
+      "ProjectSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "node_count": {
+            "type": "integer",
+            "title": "Node Count"
+          },
+          "edge_count": {
+            "type": "integer",
+            "title": "Edge Count"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "node_count",
+          "edge_count",
+          "updated_at"
+        ],
+        "title": "ProjectSummary",
+        "description": "Lightweight saved project metadata."
+      },
+      "RedTeamReport": {
+        "properties": {
+          "resilience_score": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Resilience Score"
+          },
+          "executive_summary": {
+            "type": "string",
+            "title": "Executive Summary"
+          },
+          "attack_chains": {
+            "items": {
+              "$ref": "#/components/schemas/AttackChain"
+            },
+            "type": "array",
+            "title": "Attack Chains"
+          },
+          "suggested_patches": {
+            "items": {
+              "$ref": "#/components/schemas/GraphPatch"
+            },
+            "type": "array",
+            "title": "Suggested Patches"
+          }
+        },
+        "type": "object",
+        "required": [
+          "resilience_score",
+          "executive_summary",
+          "attack_chains",
+          "suggested_patches"
+        ],
+        "title": "RedTeamReport",
+        "description": "Structured report combining score, attack paths, and remediation patches."
+      },
+      "ReportExportRequest": {
+        "properties": {
+          "graph": {
+            "$ref": "#/components/schemas/ArchitectureGraph"
+          },
+          "scenario": {
+            "type": "string",
+            "enum": [
+              "traffic_spike",
+              "kill_cache",
+              "external_hang",
+              "cost_abuse",
+              "security_red_team"
+            ],
+            "title": "Scenario"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            },
+            "type": "array",
+            "title": "Findings"
+          },
+          "ticks": {
+            "items": {
+              "$ref": "#/components/schemas/SimulationTick"
+            },
+            "type": "array",
+            "title": "Ticks"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RedTeamReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "graph",
+          "scenario"
+        ],
+        "title": "ReportExportRequest",
+        "description": "Request payload for generating a Markdown pre-mortem report."
+      },
+      "ReportExportResponse": {
+        "properties": {
+          "markdown": {
+            "type": "string",
+            "title": "Markdown"
+          }
+        },
+        "type": "object",
+        "required": [
+          "markdown"
+        ],
+        "title": "ReportExportResponse",
+        "description": "Generated Markdown pre-mortem incident report."
+      },
+      "SimulationResult": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "graph_name": {
+            "type": "string",
+            "title": "Graph Name"
+          },
+          "scenario": {
+            "type": "string",
+            "enum": [
+              "traffic_spike",
+              "kill_cache",
+              "external_hang",
+              "cost_abuse",
+              "security_red_team"
+            ],
+            "title": "Scenario"
+          },
+          "base_rps": {
+            "type": "integer",
+            "title": "Base Rps"
+          },
+          "resilience_score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resilience Score"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            },
+            "type": "array",
+            "title": "Findings"
+          },
+          "ticks": {
+            "items": {
+              "$ref": "#/components/schemas/SimulationTick"
+            },
+            "type": "array",
+            "title": "Ticks"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RedTeamReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "graph_name",
+          "scenario",
+          "base_rps",
+          "created_at"
+        ],
+        "title": "SimulationResult",
+        "description": "Stored simulation run including findings, ticks, and red-team report."
+      },
+      "SimulationSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "graph_name": {
+            "type": "string",
+            "title": "Graph Name"
+          },
+          "scenario": {
+            "type": "string",
+            "enum": [
+              "traffic_spike",
+              "kill_cache",
+              "external_hang",
+              "cost_abuse",
+              "security_red_team"
+            ],
+            "title": "Scenario"
+          },
+          "base_rps": {
+            "type": "integer",
+            "title": "Base Rps"
+          },
+          "resilience_score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resilience Score"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "graph_name",
+          "scenario",
+          "base_rps",
+          "created_at"
+        ],
+        "title": "SimulationSummary",
+        "description": "Lightweight record of a past simulation run."
+      },
+      "SimulationTick": {
+        "properties": {
+          "tick": {
+            "type": "integer",
+            "title": "Tick"
+          },
+          "total_rps": {
+            "type": "number",
+            "title": "Total Rps",
+            "default": 0.0
+          },
+          "estimated_daily_cost_usd": {
+            "type": "number",
+            "title": "Estimated Daily Cost Usd",
+            "default": 0.0
+          },
+          "metrics": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/NodeTickMetric"
+            },
+            "type": "object",
+            "title": "Metrics"
+          },
+          "edge_metrics": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/EdgeTickMetric"
+            },
+            "type": "object",
+            "title": "Edge Metrics"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tick",
+          "metrics"
+        ],
+        "title": "SimulationTick",
+        "description": "Full system telemetry frame for one discrete simulation tick."
+      },
+      "TemplateItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "subtitle": {
+            "type": "string",
+            "title": "Subtitle"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "recommended_scenario": {
+            "type": "string",
+            "enum": [
+              "traffic_spike",
+              "kill_cache",
+              "external_hang",
+              "cost_abuse",
+              "security_red_team"
+            ],
+            "title": "Recommended Scenario"
+          },
+          "graph": {
+            "$ref": "#/components/schemas/ArchitectureGraph"
+          },
+          "compose_yaml": {
+            "type": "string",
+            "title": "Compose Yaml"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "subtitle",
+          "description",
+          "recommended_scenario",
+          "graph",
+          "compose_yaml"
+        ],
+        "title": "TemplateItem",
+        "description": "Pre-built starter architecture template."
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    }
+  }
+}

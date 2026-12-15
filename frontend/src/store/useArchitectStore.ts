@@ -1,0 +1,748 @@
+"use client";
+
+import {
+  addEdge,
+  type Connection,
+  type EdgeChangeset,
+  type NodeChangeset,
+} from "@xyflow/react";
+import { create } from "zustand";
+import { getCatalogEntry } from "@/lib/nodeCatalog";
+import type {
+  ArchEdge,
+  ArchNode,
+  ArchitectEdge,
+  ArchitectNode,
+  ArchitectureGraph,
+  AttackChain,
+  EdgeKind,
+  Finding,
+  GraphPatch,
+  NodeConfig,
+  NodeKind,
+  ProjectSummary,
+  ScenarioType,
+  SimulationSummary,
+  SimulationTick,
+  TemplateItem,
+} from "@/types/chaos";
+
+const DEFAULT_NODE_CONFIG: NodeConfig = {
+  max_rps: 500,
+  latency_ms: 20,
+  cost_per_1k_calls: 0,
+  is_public: false,
+  has_auth: true,
+  has_rate_limit: false,
+  replicas: 1,
+};
+
+function normalizeConfig(config?: Partial<NodeConfig>): NodeConfig {
+  return { ...DEFAULT_NODE_CONFIG, ...(config ?? {}) };
+}
+
+function toFlowNodes(
+  nodes: ArchNode[],
+  tick?: SimulationTick | null,
+  highlightedIds?: Set<string>
+): ArchitectNode[] {
+  return nodes.map((node) => ({
+    id: node.id,
+    type: "serviceNode",
+    position: { x: node.x, y: node.y },
+    data: {
+      label: node.label,
+      kind: node.kind,
+      config: normalizeConfig(node.config),
+      metric: tick?.metrics?.[node.id],
+      highlighted: highlightedIds?.has(node.id) ?? false,
+    },
+  }));
+}
+
+function toFlowEdges(
+  edges: ArchEdge[],
+  tick?: SimulationTick | null
+): ArchitectEdge[] {
+  return edges.map((edge) => ({
+    id: edge.id,
+    source: edge.source,
+    target: edge.target,
+    type: "trafficEdge",
+    data: {
+      kind: edge.kind,
+      timeout_ms: edge.timeout_ms ?? null,
+      retries: edge.retries ?? 0,
+      traffic_multiplier: edge.traffic_multiplier ?? 1,
+      metric: tick?.edge_metrics?.[edge.id],
+    },
+  }));
+}
+
+function syncMetricsIntoFlow(
+  nodes: ArchitectNode[],
+  edges: ArchitectEdge[],
+  tick: SimulationTick | null,
+  highlightedIds: string[] = []
+): { nodes: ArchitectNode[]; edges: ArchitectEdge[] } {
+  const highlightSet = new Set(highlightedIds);
+  return {
+    nodes: nodes.map((node) => ({
+      ...node,
+      data: {
+        ...node.data,
+        metric: tick?.metrics?.[node.id],
+        highlighted: highlightSet.has(node.id),
+      },
+    })),
+    edges: edges.map((edge) => ({
+      ...edge,
+      data: {
+        kind: edge.data?.kind ?? "sync_http",
+        timeout_ms: edge.data?.timeout_ms ?? null,
+        retries: edge.data?.retries ?? 0,
+        traffic_multiplier: edge.data?.traffic_multiplier ?? 1,
+        metric: tick?.edge_metrics?.[edge.id],
+      },
+    })),
+  };
+}
+
+export type ThemeMode = "light" | "beige" | "dark";
+
+export interface ArchitectState {
+  theme: ThemeMode;
+  setTheme: (theme: ThemeMode) => void;
+  graphVersion: number;
+  graphName: string;
+  projectId: string | null;
+  composeYaml: string | null;
+  nodes: ArchitectNode[];
+  edges: ArchitectEdge[];
+  selectedNodeId: string | null;
+  selectedEdgeId: string | null;
+  highlightedNodeIds: string[];
+
+  scenario: ScenarioType;
+  baseRps: number;
+  simulationId: string | null;
+  isStreaming: boolean;
+  currentStage: string | null;
+  streamError: string | null;
+
+  findings: Finding[];
+  ticks: SimulationTick[];
+  activeTickIndex: number;
+  isPlayingTimeline: boolean;
+  attackChains: AttackChain[];
+  patches: GraphPatch[];
+  appliedPatchIds: string[];
+  resilienceScore: number | null;
+  previousScore: number | null;
+  executiveSummary: string | null;
+
+  templates: TemplateItem[];
+  savedProjects: ProjectSummary[];
+  recentSimulations: SimulationSummary[];
+
+  setTemplates: (templates: TemplateItem[]) => void;
+  setSavedProjects: (projects: ProjectSummary[]) => void;
+  setRecentSimulations: (sims: SimulationSummary[]) => void;
+  setGraphName: (name: string) => void;
+  setProjectId: (id: string | null) => void;
+  setComposeYaml: (yaml: string | null) => void;
+  setScenario: (scenario: ScenarioType) => void;
+  setBaseRps: (rps: number) => void;
+
+  loadGraph: (
+    graph: ArchitectureGraph,
+    options?: {
+      projectId?: string | null;
+      composeYaml?: string | null;
+      scenario?: ScenarioType;
+    }
+  ) => void;
+  toArchitectureGraph: () => ArchitectureGraph;
+
+  onNodesChange: (changes: NodeChangeset<ArchitectNode>) => void;
+  onEdgesChange: (changes: EdgeChangeset<ArchitectEdge>) => void;
+  onConnect: (connection: Connection) => void;
+  selectNode: (nodeId: string | null) => void;
+  selectEdge: (edgeId: string | null) => void;
+  highlightNodes: (nodeIds: string[]) => void;
+
+  addNodeFromPalette: (kind: NodeKind, position?: { x: number; y: number }) => void;
+  updateNodeLabel: (nodeId: string, label: string) => void;
+  updateNodeConfig: (nodeId: string, patch: Partial<NodeConfig>) => void;
+  updateEdgeData: (
+    edgeId: string,
+    patch: Partial<{ kind: EdgeKind; timeout_ms: number | null; retries: number; traffic_multiplier: number }>
+  ) => void;
+  deleteSelected: () => void;
+
+  beginSimulation: (simulationId: string) => void;
+  setStage: (stage: string) => void;
+  setStreamError: (err: string | null) => void;
+  addFinding: (finding: Finding) => void;
+  applyTick: (tick: SimulationTick) => void;
+  addAttackChain: (chain: AttackChain) => void;
+  addPatch: (patch: GraphPatch) => void;
+  finishRun: (score: number, executiveSummary?: string | null) => void;
+  resetSimulationOutputs: () => void;
+
+  setActiveTickIndex: (index: number) => void;
+  setIsPlayingTimeline: (playing: boolean) => void;
+
+  applyPatch: (patch: GraphPatch) => void;
+  applyAllPatches: () => void;
+}
+
+export const useArchitectStore = create<ArchitectState>((set, get) => ({
+  theme: "light",
+  setTheme: (theme) => {
+    if (typeof window !== "undefined") {
+      document.documentElement.dataset.theme = theme;
+      try {
+        window.localStorage.setItem("chaos-architect-theme", theme);
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
+    set({ theme });
+  },
+  graphVersion: 0,
+  graphName: "Naive AI Wrapper",
+  projectId: null,
+  composeYaml: null,
+  nodes: [],
+  edges: [],
+  selectedNodeId: null,
+  selectedEdgeId: null,
+  highlightedNodeIds: [],
+
+  scenario: "traffic_spike",
+  baseRps: 200,
+  simulationId: null,
+  isStreaming: false,
+  currentStage: null,
+  streamError: null,
+
+  findings: [],
+  ticks: [],
+  activeTickIndex: -1,
+  isPlayingTimeline: false,
+  attackChains: [],
+  patches: [],
+  appliedPatchIds: [],
+  resilienceScore: null,
+  previousScore: null,
+  executiveSummary: null,
+
+  templates: [],
+  savedProjects: [],
+  recentSimulations: [],
+
+  setTemplates: (templates) => set({ templates }),
+  setSavedProjects: (savedProjects) => set({ savedProjects }),
+  setRecentSimulations: (recentSimulations) => set({ recentSimulations }),
+  setGraphName: (graphName) => set({ graphName }),
+  setProjectId: (projectId) => set({ projectId }),
+  setComposeYaml: (composeYaml) => set({ composeYaml }),
+  setScenario: (scenario) => set({ scenario }),
+  setBaseRps: (baseRps) => set({ baseRps }),
+
+  loadGraph: (graph, options) => {
+    set((state) => ({
+      graphVersion: state.graphVersion + 1,
+      graphName: graph.name,
+      projectId: options?.projectId !== undefined ? options.projectId : null,
+      composeYaml: options?.composeYaml !== undefined ? options.composeYaml : state.composeYaml,
+      scenario: options?.scenario ?? state.scenario,
+      nodes: toFlowNodes(graph.nodes),
+      edges: toFlowEdges(graph.edges),
+      selectedNodeId: null,
+      selectedEdgeId: null,
+      highlightedNodeIds: [],
+      simulationId: null,
+      isStreaming: false,
+      currentStage: null,
+      streamError: null,
+      findings: [],
+      ticks: [],
+      activeTickIndex: -1,
+      isPlayingTimeline: false,
+      attackChains: [],
+      patches: [],
+      appliedPatchIds: [],
+      resilienceScore: null,
+      previousScore: null,
+      executiveSummary: null,
+    }));
+  },
+
+  toArchitectureGraph: () => {
+    const state = get();
+    return {
+      name: state.graphName,
+      nodes: state.nodes.map((node) => ({
+        id: node.id,
+        label: node.data.label,
+        kind: node.data.kind,
+        x: Math.round(node.position.x),
+        y: Math.round(node.position.y),
+        config: node.data.config,
+      })),
+      edges: state.edges.map((edge) => ({
+        id: edge.id,
+        source: edge.source,
+        target: edge.target,
+        kind: edge.data?.kind ?? "sync_http",
+        timeout_ms: edge.data?.timeout_ms ?? null,
+        retries: edge.data?.retries ?? 0,
+        traffic_multiplier: edge.data?.traffic_multiplier ?? 1,
+      })),
+    };
+  },
+
+  onNodesChange: (changes) =>
+    set((state) => ({
+      nodes: changes.applyTo(state.nodes),
+    })),
+
+  onEdgesChange: (changes) =>
+    set((state) => ({
+      edges: changes.applyTo(state.edges),
+    })),
+
+  onConnect: (connection) => {
+    if (!connection.source || !connection.target || connection.source === connection.target) {
+      return;
+    }
+    const { nodes, edges } = get();
+    const targetNode = nodes.find((n) => n.id === connection.target);
+    let kind: EdgeKind = "sync_http";
+    if (targetNode?.data.kind === "database") kind = "db_query";
+    else if (targetNode?.data.kind === "cache") kind = "cache_lookup";
+    else if (targetNode?.data.kind === "queue") kind = "async_queue";
+
+    const id = `${connection.source}->${connection.target}`;
+    if (edges.some((e) => e.id === id)) return;
+
+    const newEdge: ArchitectEdge = {
+      id,
+      source: connection.source,
+      target: connection.target,
+      type: "trafficEdge",
+      data: {
+        kind,
+        timeout_ms: null,
+        retries: 0,
+        traffic_multiplier: 1,
+      },
+    };
+    set({ edges: addEdge(newEdge, edges) });
+  },
+
+  selectNode: (nodeId) =>
+    set({
+      selectedNodeId: nodeId,
+      selectedEdgeId: null,
+    }),
+
+  selectEdge: (edgeId) =>
+    set({
+      selectedEdgeId: edgeId,
+      selectedNodeId: null,
+    }),
+
+  highlightNodes: (nodeIds) =>
+    set((state) => {
+      const activeTick =
+        state.activeTickIndex >= 0 ? state.ticks[state.activeTickIndex] ?? null : null;
+      const synced = syncMetricsIntoFlow(state.nodes, state.edges, activeTick, nodeIds);
+      return {
+        highlightedNodeIds: nodeIds,
+        nodes: synced.nodes,
+        edges: synced.edges,
+      };
+    }),
+
+  addNodeFromPalette: (kind, position) => {
+    const entry = getCatalogEntry(kind);
+    const existingIds = new Set(get().nodes.map((n) => n.id));
+    let idx = 1;
+    const prefix = kind.replaceAll("_", "-");
+    let newId = `${prefix}-${idx}`;
+    while (existingIds.has(newId)) {
+      idx += 1;
+      newId = `${prefix}-${idx}`;
+    }
+
+    const fallbackX = 240 + (get().nodes.length % 3) * 240;
+    const fallbackY = 120 + Math.floor(get().nodes.length / 3) * 140;
+    const pos = position ?? { x: fallbackX, y: fallbackY };
+
+    const newNode: ArchitectNode = {
+      id: newId,
+      type: "serviceNode",
+      position: pos,
+      data: {
+        label: idx === 1 ? entry.label : `${entry.label} ${idx}`,
+        kind,
+        config: { ...entry.defaultConfig },
+      },
+    };
+    set((state) => ({
+      nodes: [...state.nodes, newNode],
+      selectedNodeId: newId,
+      selectedEdgeId: null,
+    }));
+  },
+
+  updateNodeLabel: (nodeId, label) =>
+    set((state) => ({
+      nodes: state.nodes.map((node) =>
+        node.id === nodeId ? { ...node, data: { ...node.data, label } } : node
+      ),
+    })),
+
+  updateNodeConfig: (nodeId, patch) =>
+    set((state) => ({
+      nodes: state.nodes.map((node) =>
+        node.id === nodeId
+          ? {
+              ...node,
+              data: {
+                ...node.data,
+                config: { ...node.data.config, ...patch },
+              },
+            }
+          : node
+      ),
+    })),
+
+  updateEdgeData: (edgeId, patch) =>
+    set((state) => ({
+      edges: state.edges.map((edge) =>
+        edge.id === edgeId
+          ? {
+              ...edge,
+              data: {
+                kind: edge.data?.kind ?? "sync_http",
+                timeout_ms: edge.data?.timeout_ms ?? null,
+                retries: edge.data?.retries ?? 0,
+                traffic_multiplier: edge.data?.traffic_multiplier ?? 1,
+                ...patch,
+              },
+            }
+          : edge
+      ),
+    })),
+
+  deleteSelected: () =>
+    set((state) => {
+      if (state.selectedNodeId) {
+        const target = state.selectedNodeId;
+        return {
+          nodes: state.nodes.filter((n) => n.id !== target),
+          edges: state.edges.filter((e) => e.source !== target && e.target !== target),
+          selectedNodeId: null,
+        };
+      }
+      if (state.selectedEdgeId) {
+        const target = state.selectedEdgeId;
+        return {
+          edges: state.edges.filter((e) => e.id !== target),
+          selectedEdgeId: null,
+        };
+      }
+      return state;
+    }),
+
+  beginSimulation: (simulationId) =>
+    set((state) => {
+      const cleared = syncMetricsIntoFlow(state.nodes, state.edges, null, []);
+      return {
+        simulationId,
+        isStreaming: true,
+        currentStage: "static_analysis",
+        streamError: null,
+        findings: [],
+        ticks: [],
+        activeTickIndex: -1,
+        isPlayingTimeline: false,
+        attackChains: [],
+        patches: [],
+        appliedPatchIds: [],
+        previousScore: state.resilienceScore,
+        resilienceScore: null,
+        executiveSummary: null,
+        nodes: cleared.nodes,
+        edges: cleared.edges,
+      };
+    }),
+
+  setStage: (currentStage) => set({ currentStage }),
+  setStreamError: (streamError) => set({ streamError, isStreaming: false }),
+
+  addFinding: (finding) =>
+    set((state) => ({
+      findings: state.findings.some((f) => f.id === finding.id)
+        ? state.findings
+        : [...state.findings, finding],
+    })),
+
+  applyTick: (tick) =>
+    set((state) => {
+      const nextTicks = [...state.ticks, tick];
+      const nextIndex = nextTicks.length - 1;
+      const synced = syncMetricsIntoFlow(
+        state.nodes,
+        state.edges,
+        tick,
+        state.highlightedNodeIds
+      );
+      return {
+        ticks: nextTicks,
+        activeTickIndex: nextIndex,
+        nodes: synced.nodes,
+        edges: synced.edges,
+      };
+    }),
+
+  addAttackChain: (chain) =>
+    set((state) => ({
+      attackChains: [...state.attackChains, chain],
+    })),
+
+  addPatch: (patch) =>
+    set((state) => ({
+      patches: state.patches.some((p) => p.id === patch.id)
+        ? state.patches
+        : [...state.patches, patch],
+    })),
+
+  finishRun: (score, executiveSummary) =>
+    set((state) => ({
+      resilienceScore: score,
+      executiveSummary: executiveSummary ?? state.executiveSummary,
+      isStreaming: false,
+      currentStage: "complete",
+    })),
+
+  resetSimulationOutputs: () =>
+    set((state) => {
+      const cleared = syncMetricsIntoFlow(state.nodes, state.edges, null, []);
+      return {
+        simulationId: null,
+        isStreaming: false,
+        currentStage: null,
+        streamError: null,
+        findings: [],
+        ticks: [],
+        activeTickIndex: -1,
+        isPlayingTimeline: false,
+        attackChains: [],
+        patches: [],
+        appliedPatchIds: [],
+        resilienceScore: null,
+        executiveSummary: null,
+        nodes: cleared.nodes,
+        edges: cleared.edges,
+      };
+    }),
+
+  setActiveTickIndex: (index) =>
+    set((state) => {
+      if (state.ticks.length === 0) return state;
+      const clamped = Math.max(0, Math.min(state.ticks.length - 1, index));
+      const tick = state.ticks[clamped] ?? null;
+      const synced = syncMetricsIntoFlow(
+        state.nodes,
+        state.edges,
+        tick,
+        state.highlightedNodeIds
+      );
+      return {
+        activeTickIndex: clamped,
+        nodes: synced.nodes,
+        edges: synced.edges,
+      };
+    }),
+
+  setIsPlayingTimeline: (isPlayingTimeline) => set({ isPlayingTimeline }),
+
+  applyPatch: (patch) =>
+    set((state) => {
+      if (state.appliedPatchIds.includes(patch.id)) return state;
+      let nextNodes = [...state.nodes];
+      let nextEdges = [...state.edges];
+
+      if (patch.action === "set_edge_timeout") {
+        nextEdges = nextEdges.map((edge) =>
+          edge.id === patch.target_id
+            ? {
+                ...edge,
+                data: {
+                  kind: edge.data?.kind ?? "sync_http",
+                  timeout_ms: patch.timeout_ms ?? 5000,
+                  retries: edge.data?.retries ?? 1,
+                  traffic_multiplier: edge.data?.traffic_multiplier ?? 1,
+                },
+              }
+            : edge
+        );
+      } else if (patch.action === "increase_replicas") {
+        nextNodes = nextNodes.map((node) =>
+          node.id === patch.target_id
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  config: {
+                    ...node.data.config,
+                    replicas: Math.max(node.data.config.replicas, patch.replicas ?? 3),
+                  },
+                },
+              }
+            : node
+        );
+      } else if (patch.action === "enable_rate_limit") {
+        nextNodes = nextNodes.map((node) =>
+          node.id === patch.target_id
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  config: { ...node.data.config, has_rate_limit: true },
+                },
+              }
+            : node
+        );
+      } else if (patch.action === "enable_auth") {
+        nextNodes = nextNodes.map((node) =>
+          node.id === patch.target_id
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  config: { ...node.data.config, has_auth: true },
+                },
+              }
+            : node
+        );
+      } else if (patch.action === "make_private") {
+        nextNodes = nextNodes.map((node) =>
+          node.id === patch.target_id
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  config: { ...node.data.config, is_public: false },
+                },
+              }
+            : node
+        );
+        nextEdges = nextEdges.filter(
+          (edge) => !(edge.source === "internet" && edge.target === patch.target_id)
+        );
+      } else if (patch.action === "insert_node_before") {
+        const targetNode = nextNodes.find((n) => n.id === patch.target_id);
+        if (targetNode) {
+          const kind: NodeKind = (patch.new_node_kind as NodeKind) || "rate_limiter";
+          const entry = getCatalogEntry(kind);
+          const existingIds = new Set(nextNodes.map((n) => n.id));
+          let idx = 1;
+          let newId = `${kind.replaceAll("_", "-")}-${idx}`;
+          while (existingIds.has(newId)) {
+            idx += 1;
+            newId = `${kind.replaceAll("_", "-")}-${idx}`;
+          }
+
+          const incoming = nextEdges.filter((e) => e.target === targetNode.id);
+          const upstreamNode = incoming.length
+            ? nextNodes.find((n) => n.id === incoming[0].source)
+            : undefined;
+
+          const newX = upstreamNode
+            ? Math.round((upstreamNode.position.x + targetNode.position.x) / 2)
+            : Math.max(40, targetNode.position.x - 220);
+          const newY = targetNode.position.y;
+
+          // Nudge target and downstream nodes slightly right if crowded
+          const needsNudge = upstreamNode
+            ? targetNode.position.x - upstreamNode.position.x < 340
+            : false;
+          if (needsNudge) {
+            nextNodes = nextNodes.map((n) =>
+              n.position.x >= targetNode.position.x
+                ? { ...n, position: { x: n.position.x + 220, y: n.position.y } }
+                : n
+            );
+          }
+
+          const insertedNode: ArchitectNode = {
+            id: newId,
+            type: "serviceNode",
+            position: {
+              x: needsNudge && upstreamNode ? upstreamNode.position.x + 230 : newX,
+              y: newY,
+            },
+            data: {
+              label: entry.label,
+              kind,
+              config: { ...entry.defaultConfig },
+            },
+          };
+          nextNodes = [...nextNodes, insertedNode];
+
+          if (incoming.length > 0) {
+            nextEdges = nextEdges.map((edge) =>
+              edge.target === targetNode.id
+                ? {
+                    ...edge,
+                    id: `${edge.source}->${newId}`,
+                    target: newId,
+                    data: {
+                      kind: edge.data?.kind ?? "sync_http",
+                      timeout_ms: edge.data?.timeout_ms ?? 3000,
+                      retries: edge.data?.retries ?? 0,
+                      traffic_multiplier: edge.data?.traffic_multiplier ?? 1,
+                    },
+                  }
+                : edge
+            );
+          }
+
+          nextEdges = [
+            ...nextEdges,
+            {
+              id: `${newId}->${targetNode.id}`,
+              source: newId,
+              target: targetNode.id,
+              type: "trafficEdge",
+              data: {
+                kind: "sync_http",
+                timeout_ms: 3000,
+                retries: 1,
+                traffic_multiplier: 1,
+              },
+            },
+          ];
+        }
+      }
+
+      return {
+        nodes: nextNodes,
+        edges: nextEdges,
+        appliedPatchIds: [...state.appliedPatchIds, patch.id],
+      };
+    }),
+
+  applyAllPatches: () => {
+    const { patches, applyPatch } = get();
+    for (const patch of patches) {
+      applyPatch(patch);
+    }
+  },
+}));

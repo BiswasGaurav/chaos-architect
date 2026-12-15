@@ -1,0 +1,299 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --bg-canvas: #FBFBFA;
+  --bg-bone: #F7F6F3;
+  --bg-surface: #FFFFFF;
+  --bg-surface-hover: #F9F9F8;
+  --bg-subtle: #F1F0EC;
+  --border-hairline: #EAEAEA;
+  --border-strong: #C8C7C2;
+  --text-primary: #111111;
+  --text-body: #2F3437;
+  --text-muted: #787774;
+
+  --btn-primary-bg: #111111;
+  --btn-primary-fg: #FFFFFF;
+  --btn-primary-hover: #333333;
+  --kbd-dark-bg: #262626;
+  --kbd-dark-border: #3A3A3A;
+  --kbd-dark-fg: #D4D4D4;
+
+  --canvas-dot: #D9D8D3;
+  --edge-idle: #C8C7C2;
+  --ambient-spot: #956400;
+  --modal-backdrop: rgba(17, 17, 17, 0.25);
+
+  --pastel-red-bg: #FDEBEC;
+  --pastel-red-fg: #9F2F2D;
+  --pastel-red-border: #EFC2C4;
+
+  --pastel-blue-bg: #E1F3FE;
+  --pastel-blue-fg: #1F6C9F;
+  --pastel-blue-border: #B5DDF7;
+
+  --pastel-green-bg: #EDF3EC;
+  --pastel-green-fg: #346538;
+  --pastel-green-border: #B7D4B3;
+
+  --pastel-yellow-bg: #FBF3DB;
+  --pastel-yellow-fg: #956400;
+  --pastel-yellow-border: #E6D095;
+}
+
+[data-theme="beige"] {
+  color-scheme: light;
+  --bg-canvas: #EADCC9;
+  --bg-bone: #E0CEB5;
+  --bg-surface: #F3EADF;
+  --bg-surface-hover: #EDE0CE;
+  --bg-subtle: #D5C0A3;
+  --border-hairline: #C7B093;
+  --border-strong: #9A7D5E;
+  --text-primary: #2B1A0E;
+  --text-body: #4A3120;
+  --text-muted: #785B43;
+
+  --btn-primary-bg: #5B3920;
+  --btn-primary-fg: #FBF6EE;
+  --btn-primary-hover: #442915;
+  --kbd-dark-bg: #70492B;
+  --kbd-dark-border: #875B38;
+  --kbd-dark-fg: #F7EFE4;
+
+  --canvas-dot: #B9A185;
+  --edge-idle: #9A7D5E;
+  --ambient-spot: #7A4B1D;
+  --modal-backdrop: rgba(43, 26, 14, 0.34);
+
+  --pastel-red-bg: #F3D5CF;
+  --pastel-red-fg: #8C2D25;
+  --pastel-red-border: #D5A39B;
+
+  --pastel-blue-bg: #D5E3E6;
+  --pastel-blue-fg: #265469;
+  --pastel-blue-border: #A8C2C8;
+
+  --pastel-green-bg: #DCE6D5;
+  --pastel-green-fg: #345730;
+  --pastel-green-border: #B0C5A4;
+
+  --pastel-yellow-bg: #F1DFB6;
+  --pastel-yellow-fg: #7D4E09;
+  --pastel-yellow-border: #D4B77C;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: #121211;
+  --bg-bone: #171715;
+  --bg-surface: #1D1D1A;
+  --bg-surface-hover: #232320;
+  --bg-subtle: #282824;
+  --border-hairline: #2C2C28;
+  --border-strong: #4A4A43;
+  --text-primary: #F3F2EE;
+  --text-body: #D6D4CE;
+  --text-muted: #918F87;
+
+  --btn-primary-bg: #F3F2EE;
+  --btn-primary-fg: #121211;
+  --btn-primary-hover: #DFDDD6;
+  --kbd-dark-bg: #2B2B27;
+  --kbd-dark-border: #40403A;
+  --kbd-dark-fg: #D6D4CE;
+
+  --canvas-dot: #30302B;
+  --edge-idle: #4A4A43;
+  --ambient-spot: #C99846;
+  --modal-backdrop: rgba(0, 0, 0, 0.58);
+
+  --pastel-red-bg: #2D1819;
+  --pastel-red-fg: #E98582;
+  --pastel-red-border: #522A2C;
+
+  --pastel-blue-bg: #162530;
+  --pastel-blue-fg: #7CBCE8;
+  --pastel-blue-border: #284254;
+
+  --pastel-green-bg: #18271B;
+  --pastel-green-fg: #7DC484;
+  --pastel-green-border: #2B4530;
+
+  --pastel-yellow-bg: #292213;
+  --pastel-yellow-fg: #DFB158;
+  --pastel-yellow-border: #483C20;
+}
+
+@theme inline {
+  --color-background: var(--bg-canvas);
+  --color-foreground: var(--text-body);
+  --font-sans: var(--font-geist-sans), "SF Pro Display", "Helvetica Neue", sans-serif;
+  --font-serif: var(--font-newsreader), Georgia, serif;
+  --font-mono: var(--font-geist-mono), "SF Mono", monospace;
+}
+
+body {
+  background: var(--bg-canvas);
+  color: var(--text-body);
+  font-family: var(--font-sans);
+  line-height: 1.5;
+}
+
+.font-editorial {
+  font-family: var(--font-serif);
+  letter-spacing: -0.025em;
+  line-height: 1.1;
+}
+
+.kbd-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 5px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--text-muted);
+  background: var(--bg-bone);
+  border: 1px solid var(--border-hairline);
+  border-radius: 4px;
+}
+
+.surface-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  transition: box-shadow 200ms cubic-bezier(0.16, 1, 0.3, 1), border-color 200ms ease, background-color 150ms ease;
+}
+
+.surface-card:hover {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+}
+
+.btn-primary {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
+  border-radius: 5px;
+  transition: background-color 160ms ease, transform 120ms ease;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--btn-primary-hover);
+}
+
+.btn-primary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.btn-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* React Flow minimalist overrides (preserving required attribution visibly) */
+[data-theme="light"] .react-flow,
+[data-theme="beige"] .react-flow {
+  color-scheme: light !important;
+}
+
+[data-theme="dark"] .react-flow {
+  color-scheme: dark !important;
+}
+
+.react-flow {
+  --xy-background-color: var(--bg-canvas) !important;
+  --xy-background-color-default: var(--bg-canvas) !important;
+  --xy-background-color-props: var(--bg-canvas) !important;
+  background-color: var(--bg-canvas) !important;
+}
+
+.react-flow__background {
+  background-color: var(--bg-canvas) !important;
+}
+
+.react-flow__controls {
+  box-shadow: none !important;
+  border: 1px solid var(--border-hairline) !important;
+  border-radius: 8px !important;
+  overflow: hidden;
+  background: var(--bg-surface) !important;
+}
+
+.react-flow__controls-button {
+  background: var(--bg-surface) !important;
+  border-bottom: 1px solid var(--border-hairline) !important;
+  color: var(--text-body) !important;
+  fill: var(--text-body) !important;
+  width: 28px !important;
+  height: 28px !important;
+}
+
+.react-flow__controls-button:hover {
+  background: var(--bg-bone) !important;
+}
+
+.react-flow__controls-button:last-child {
+  border-bottom: none !important;
+}
+
+.react-flow__minimap {
+  box-shadow: none !important;
+  border: 1px solid var(--border-hairline) !important;
+  border-radius: 8px !important;
+  background: var(--bg-surface) !important;
+}
+
+.react-flow__attribution {
+  background: transparent !important;
+  color: var(--text-muted) !important;
+  font-size: 10px !important;
+  padding: 2px 6px !important;
+}
+
+.react-flow__attribution a {
+  color: var(--text-muted) !important;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes edge-flow {
+    from {
+      stroke-dashoffset: 24;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+
+  @keyframes subtle-drift {
+    0%, 100% {
+      transform: translate3d(0, 0, 0);
+    }
+    50% {
+      transform: translate3d(24px, -16px, 0);
+    }
+  }
+
+  .edge-animated {
+    stroke-dasharray: 6 6;
+    animation: edge-flow 0.9s linear infinite;
+  }
+
+  .ambient-warm-spot {
+    animation: subtle-drift 24s ease-in-out infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .edge-animated {
+    animation: none;
+    stroke-dasharray: 6 6;
+  }
+
+  .ambient-warm-spot {
+    animation: none;
+  }
+}

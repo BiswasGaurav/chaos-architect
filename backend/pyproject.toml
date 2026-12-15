@@ -1,0 +1,26 @@
+[project]
+name = "chaos-architect-backend"
+version = "0.1.0"
+description = "ChaosArchitect deterministic failure cascade simulator and adversarial red-team backend."
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi[standard]>=0.135.0",
+    "httpx>=0.29.0",
+    "networkx>=3.7",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.4",
+    "pyyaml>=6.0.5",
+    "sqlmodel>=0.0.50",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
