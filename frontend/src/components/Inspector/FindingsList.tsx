@@ -10,6 +10,7 @@ import {
   Trash,
   Wrench,
 } from "@phosphor-icons/react";
+import { fetchSimulationById } from "@/lib/api";
 import { useArchitectStore } from "@/store/useArchitectStore";
 import type { EdgeKind, FindingSeverity } from "@/types/chaos";
 
@@ -124,6 +125,7 @@ export function FindingsList() {
   const highlightNodes = useArchitectStore((s) => s.highlightNodes);
   const setTargetNodeId = useArchitectStore((s) => s.setTargetNodeId);
   const applyPatch = useArchitectStore((s) => s.applyPatch);
+  const loadSimulationResult = useArchitectStore((s) => s.loadSimulationResult);
   const updateNodeLabel = useArchitectStore((s) => s.updateNodeLabel);
   const updateNodeConfig = useArchitectStore((s) => s.updateNodeConfig);
   const updateEdgeData = useArchitectStore((s) => s.updateEdgeData);
@@ -795,9 +797,18 @@ export function FindingsList() {
                 </div>
                 <div className="border border-[var(--border-hairline)] rounded-[8px] divide-y divide-[var(--border-hairline)] overflow-hidden">
                   {recentSimulations.slice(0, 6).map((sim) => (
-                    <div
+                    <button
                       key={sim.id}
-                      className="px-3 py-2 bg-[var(--bg-surface)] flex items-center justify-between gap-2 text-[11.5px]"
+                      type="button"
+                      onClick={() => {
+                        void fetchSimulationById(sim.id)
+                          .then((res) => {
+                            loadSimulationResult(res);
+                            setActiveTab("findings");
+                          })
+                          .catch(() => {});
+                      }}
+                      className="w-full text-left px-3 py-2 bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] flex items-center justify-between gap-2 text-[11.5px] cursor-pointer"
                     >
                       <div className="min-w-0">
                         <div className="font-medium text-[var(--text-primary)] truncate">
@@ -810,7 +821,7 @@ export function FindingsList() {
                       <span className="font-mono text-[11px] font-medium px-2 py-0.5 rounded-full bg-[var(--bg-bone)] text-[var(--text-primary)]">
                         {sim.resilience_score ?? "--"}/100
                       </span>
-                    </div>
+                    </button>
                   ))}
                 </div>
               </div>

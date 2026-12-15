@@ -79,6 +79,7 @@ def get_simulation(simulation_id: str, session: Session = Depends(get_session)) 
         id=record.id,
         project_id=record.project_id,
         graph_name=record.graph_name,
+        graph=ArchitectureGraph.model_validate_json(record.graph_json),
         scenario=cast(ScenarioType, record.scenario),
         base_rps=record.base_rps,
         resilience_score=record.resilience_score,

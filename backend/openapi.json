@@ -1390,6 +1390,16 @@
             "type": "string",
             "title": "Graph Name"
           },
+          "graph": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArchitectureGraph"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "scenario": {
             "type": "string",
             "enum": [

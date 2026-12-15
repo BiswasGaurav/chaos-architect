@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { Plus, Trash } from "@phosphor-icons/react";
 import { NodeIcon } from "@/components/Canvas/NodeIcon";
 import { ComposeUploader } from "@/components/Sidebar/ComposeUploader";
@@ -13,9 +14,11 @@ interface NodePaletteProps {
 }
 
 export function NodePalette({ onRefreshProjects }: NodePaletteProps) {
+  const [projectError, setProjectError] = useState<string | null>(null);
   const addNodeFromPalette = useArchitectStore((s) => s.addNodeFromPalette);
   const savedProjects = useArchitectStore((s) => s.savedProjects);
   const projectId = useArchitectStore((s) => s.projectId);
+  const setProjectId = useArchitectStore((s) => s.setProjectId);
   const loadGraph = useArchitectStore((s) => s.loadGraph);
 
   function handleDragStart(event: React.DragEvent, kind: NodeKind) {
@@ -24,16 +27,31 @@ export function NodePalette({ onRefreshProjects }: NodePaletteProps) {
   }
 
   async function handleOpenProject(id: string) {
-    const detail = await loadProject(id);
-    loadGraph(detail.graph, {
-      projectId: detail.id,
-      composeYaml: detail.compose_yaml ?? null,
-    });
+    setProjectError(null);
+    try {
+      const detail = await loadProject(id);
+      loadGraph(detail.graph, {
+        projectId: detail.id,
+        composeYaml: detail.compose_yaml ?? null,
+      });
+    } catch (err) {
+      setProjectError(
+        err instanceof Error ? err.message : "Failed to load saved topology."
+      );
+    }
   }
 
   async function handleDeleteProject(id: string) {
-    await deleteProject(id);
-    await onRefreshProjects();
+    setProjectError(null);
+    try {
+      await deleteProject(id);
+      if (projectId === id) setProjectId(null);
+      await onRefreshProjects();
+    } catch (err) {
+      setProjectError(
+        err instanceof Error ? err.message : "Failed to delete topology."
+      );
+    }
   }
 
   return (
@@ -91,6 +109,11 @@ export function NodePalette({ onRefreshProjects }: NodePaletteProps) {
             <div className="font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-muted)] mb-2">
               Saved Topologies
             </div>
+            {projectError && (
+              <div className="mb-2 rounded-[6px] border border-[var(--pastel-red-border)] bg-[var(--pastel-red-bg)] px-2.5 py-1.5 text-[11px] text-[var(--pastel-red-fg)]">
+                {projectError}
+              </div>
+            )}
             <div className="space-y-1.5">
               {savedProjects.map((proj) => {
                 const active = proj.id === projectId;

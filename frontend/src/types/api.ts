@@ -610,6 +610,7 @@ export interface components {
             project_id?: string | null;
             /** Graph Name */
             graph_name: string;
+            graph?: components["schemas"]["ArchitectureGraph"] | null;
             /**
              * Scenario
              * @enum {string}

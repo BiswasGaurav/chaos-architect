@@ -227,6 +227,7 @@ export default function ChaosArchitectPage() {
         tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
 
       if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+        if (exportModalOpen) return;
         event.preventDefault();
         void handleRunChaos();
         return;

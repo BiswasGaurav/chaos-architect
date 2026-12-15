@@ -122,6 +122,7 @@ class SimulationResult(BaseModel):
     id: str
     project_id: str | None = None
     graph_name: str
+    graph: ArchitectureGraph | None = None
     scenario: ScenarioType
     base_rps: int
     resilience_score: int | None = None

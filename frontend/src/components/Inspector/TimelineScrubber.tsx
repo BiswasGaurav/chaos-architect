@@ -79,7 +79,7 @@ export function TimelineScrubber() {
           <CaretRight size={13} weight="bold" />
         </button>
 
-        <div className="flex items-center gap-1 ml-1">
+        <div className="flex flex-wrap items-center gap-1 ml-1">
           {ticks.map((tick, index) => {
             const isActive = index === activeTickIndex;
             const hasCrash = Object.entries(tick.metrics).some(

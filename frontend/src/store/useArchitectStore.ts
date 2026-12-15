@@ -22,6 +22,7 @@ import type {
   NodeKind,
   ProjectSummary,
   ScenarioType,
+  SimulationResult,
   SimulationSummary,
   SimulationTick,
   TemplateItem,
@@ -196,6 +197,7 @@ export interface ArchitectState {
 
   setActiveTickIndex: (index: number) => void;
   setIsPlayingTimeline: (playing: boolean) => void;
+  loadSimulationResult: (result: SimulationResult) => void;
 
   applyPatch: (patch: GraphPatch) => void;
   applyAllPatches: () => void;
@@ -636,11 +638,56 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
 
   setIsPlayingTimeline: (isPlayingTimeline) => set({ isPlayingTimeline }),
 
+  loadSimulationResult: (result) =>
+    set((state) => {
+      const ticks = result.ticks ?? [];
+      const lastIndex = ticks.length - 1;
+      const activeTick = lastIndex >= 0 ? ticks[lastIndex] : null;
+      const baseNodes = result.graph
+        ? toFlowNodes(result.graph.nodes)
+        : state.nodes;
+      const baseEdges = result.graph
+        ? toFlowEdges(result.graph.edges)
+        : state.edges;
+      const synced = syncMetricsIntoFlow(
+        baseNodes,
+        baseEdges,
+        activeTick,
+        [],
+        state.targetNodeId
+      );
+      return {
+        graphVersion: result.graph ? state.graphVersion + 1 : state.graphVersion,
+        graphName: result.graph?.name ?? result.graph_name,
+        simulationId: null,
+        isStreaming: false,
+        currentStage: "complete",
+        streamError: null,
+        scenario: result.scenario,
+        baseRps: result.base_rps,
+        selectedNodeId: null,
+        selectedEdgeId: null,
+        findings: result.findings ?? [],
+        ticks,
+        activeTickIndex: lastIndex,
+        isPlayingTimeline: false,
+        attackChains: result.report?.attack_chains ?? [],
+        patches: result.report?.suggested_patches ?? [],
+        appliedPatchIds: [],
+        previousScore: null,
+        resilienceScore: result.resilience_score ?? null,
+        executiveSummary: result.report?.executive_summary ?? null,
+        nodes: synced.nodes,
+        edges: synced.edges,
+      };
+    }),
+
   applyPatch: (patch) =>
     set((state) => {
       if (state.appliedPatchIds.includes(patch.id)) return state;
       let nextNodes = [...state.nodes];
       let nextEdges = [...state.edges];
+      let bumpGraphVersion = false;
 
       if (patch.action === "set_edge_timeout") {
         const exactMatch = nextEdges.some((e) => e.id === patch.target_id);
@@ -752,29 +799,32 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
             ? nextNodes.find((n) => n.id === incoming[0].source)
             : undefined;
 
-          const newX = upstreamNode
-            ? Math.round((upstreamNode.position.x + targetNode.position.x) / 2)
-            : Math.max(40, targetNode.position.x - 220);
-          const newY = targetNode.position.y;
+          const gap = upstreamNode
+            ? targetNode.position.x - upstreamNode.position.x
+            : 0;
+          const needsNudge = upstreamNode ? gap < 580 : false;
+          const nudgeDelta = needsNudge ? Math.max(260, 580 - gap) : 0;
 
-          // Nudge target and downstream nodes slightly right if crowded
-          const needsNudge = upstreamNode
-            ? targetNode.position.x - upstreamNode.position.x < 340
-            : false;
           if (needsNudge) {
+            bumpGraphVersion = true;
             nextNodes = nextNodes.map((n) =>
               n.position.x >= targetNode.position.x
-                ? { ...n, position: { x: n.position.x + 220, y: n.position.y } }
+                ? { ...n, position: { x: n.position.x + nudgeDelta, y: n.position.y } }
                 : n
             );
           }
+
+          const insertedX = upstreamNode
+            ? Math.round(upstreamNode.position.x + (needsNudge ? (gap + nudgeDelta) / 2 : gap / 2))
+            : Math.max(40, targetNode.position.x - 300);
+          const insertedY = targetNode.position.y;
 
           const insertedNode: ArchitectNode = {
             id: newId,
             type: "serviceNode",
             position: {
-              x: needsNudge && upstreamNode ? upstreamNode.position.x + 230 : newX,
-              y: newY,
+              x: insertedX,
+              y: insertedY,
             },
             data: {
               label: entry.label,
@@ -821,6 +871,7 @@ export const useArchitectStore = create<ArchitectState>((set, get) => ({
       }
 
       return {
+        graphVersion: bumpGraphVersion ? state.graphVersion + 1 : state.graphVersion,
         nodes: nextNodes,
         edges: nextEdges,
         appliedPatchIds: [...state.appliedPatchIds, patch.id],
